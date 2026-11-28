@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2240';
+var RT_JS_BUILD='2026-11-28-2250';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1130,6 +1130,7 @@ function showOfflineBanner(on){
   el.innerHTML='<i class="ic ic-offline"></i> Senza rete — dati'+(t?' delle '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0'):' salvati')+'. Le modifiche partono appena torna la rete.';
 }
 function watchConnection(){
+  try{onValue(ref(db,'.info/serverTimeOffset'),snap=>{_rtSrvOff=+snap.val()||0;});}catch(e){}
   try{onValue(ref(db,'.info/connected'),snap=>{
     clearTimeout(_rtOfflineTimer);
     if(snap.val()===true){_rtOfflineTimer=null;showOfflineBanner(false);if(initialized)setSyncStatus('ok');}
@@ -4847,18 +4848,23 @@ let apexPollKey='';
 const RELAY_ON=/kart_staging/.test(location.pathname)||/[?&]relay=1/.test(location.search);
 let relayKey='',relayOff=null;const relayDown={};
 function relayStart(key){
-  relayKey=key;const base=_fbDb.ref('liveRelay/'+key.replace(/[^a-z0-9]/gi,'_'));let childRef=null,seq=null,lastAt=0;const t0=Date.now();
+  /* 28/11/2026 (Fable, notte): "server vivo" non si decide piu' confrontando l'ora del telefono con l'ora scritta dal server (bastava
+     un orologio avanti di un minuto, del telefono o del PC, per dare il nostro server sempre per fermo; indietro, per accorgersene tardi).
+     Conta solo che il battito CAMBI: l'ultimo cambio visto, con l'orologio del telefono e basta. Il primo valore letto puo' essere
+     vecchio e non conta. Al ritorno dal secondo piano l'attesa riparte: prima il controllo scattava prima che il database si ricollegasse. */
+  relayKey=key;const base=_fbDb.ref('liveRelay/'+key.replace(/[^a-z0-9]/gi,'_'));let childRef=null,seq=null,lastAt=null,atSeen=0,t0=Date.now();
+  const sveglia=()=>{if(!document.hidden)t0=Date.now();};document.addEventListener('visibilitychange',sveglia);
   const pad=n=>String(n).padStart(9,'0');
   const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}};
   const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();
     try{apexParse(String(v.text||''));}catch(e){console.warn('relay init',e);}alive();
     childRef=base.child('d').orderByKey().startAfter(pad(seq));
     childRef.on('child_added',s=>{try{apexParse(String(s.val()||''));}catch(e){console.warn('relay',e);}alive();});};
-  const onAt=s=>{lastAt=+s.val()||0;};
+  const onAt=s=>{const v=+s.val()||0;if(lastAt===null){lastAt=v;return;}if(v!==lastAt){lastAt=v;atSeen=Date.now();}};
   base.child('init').on('value',onInit);base.child('at').on('value',onAt);
   const wd=setInterval(()=>{if(relayKey!==key){clearInterval(wd);return;}
-    if(Date.now()-t0>20000&&Date.now()-lastAt>45000){console.warn('live dal nostro server fermo: torno alla fonte');relayDown[key]=Date.now();try{relayOff();}catch(e){}apexWsKey='';apexConnect();}},10000);
-  relayOff=()=>{try{base.child('init').off('value',onInit);base.child('at').off('value',onAt);if(childRef)childRef.off();}catch(e){}clearInterval(wd);relayKey='';relayOff=null;};
+    if(Date.now()-t0>20000&&Date.now()-atSeen>45000){console.warn('live dal nostro server fermo: torno alla fonte');relayDown[key]=Date.now();try{relayOff();}catch(e){}apexWsKey='';apexConnect();}},10000);
+  relayOff=()=>{try{base.child('init').off('value',onInit);base.child('at').off('value',onAt);if(childRef)childRef.off();}catch(e){}clearInterval(wd);document.removeEventListener('visibilitychange',sveglia);relayKey='';relayOff=null;};
 }
 function apexPollStart(key,port){
   if(apexPollKey===key)return;apexPollKey=key;
@@ -5383,25 +5389,28 @@ function teamsHighlightHtml(slot,ps){
   }).join('');
 }
 setTimeout(watchNotifPrefs,3000);
+/* 28/11/2026 (Fable, notte): ora del database, non del telefono, quando si confronta con un'ora scritta dal server
+   (telefono con l'orologio avanti di 5 minuti = avviso "server fermo" falso). Lo scarto lo da' Firebase (.info/serverTimeOffset). */
+var _rtSrvOff=0;function rtNow(){return Date.now()+_rtSrvOff;}
 // Avviso (solo titolare) se il server notifiche/monitor non aggiorna serverStatus/pc da più di 5 minuti
 const SERVER_OWNER='andrea';let serverStat=null;
 let _srvBadSince=0;
 function renderServerBanner(){
   let b=document.getElementById('srv-banner');
-  const stale=currentUserId===SERVER_OWNER&&serverStat!==null&&(!serverStat||!serverStat.at||Date.now()-serverStat.at>5*60000||serverStat.watcher===false);
+  const stale=currentUserId===SERVER_OWNER&&serverStat!==null&&(!serverStat||!serverStat.at||rtNow()-serverStat.at>5*60000||serverStat.watcher===false);
   /* 15/11 (Andrea): l'avviso compare solo se il problema dura piu' di 1 minuto (all'apertura il dato puo' essere vecchio di qualche secondo) */
   if(!stale||document.visibilityState!=='visible'){_srvBadSince=0;if(!stale){_srvNetChk.res='';_srvNetChk.at=0;}if(b&&!stale)b.remove();return;}
   if(!_srvBadSince)_srvBadSince=Date.now();
   if(Date.now()-_srvBadSince<30000){if(b)b.remove();return;}
   if(!b){b=document.createElement('div');b.id='srv-banner';b.style.cssText='position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:9999;background:#b3261e;color:#fff;border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.4)';document.body.appendChild(b);}
-  const min=serverStat&&serverStat.at?Math.round((Date.now()-serverStat.at)/60000):null;
+  const min=serverStat&&serverStat.at?Math.round((rtNow()-serverStat.at)/60000):null;
   /* 20/11/2026 (Andrea): prima di dire "server fermo" si chiede lo stato direttamente al database (senza la connessione
      dell'app). Se li' e' aggiornato, e' il telefono che non riceve: avviso diverso e ricollegamento automatico. */
   if(_srvNetChk.res==='app'){b.textContent='App non aggiornata da '+(min!==null?min+' min':'un po\'')+': connessione persa, mi ricollego… Se resta, ricarica l\'app.';}
   else b.textContent='Server notifiche fermo'+(min!==null?' da '+min+' min':'')+(serverStat&&serverStat.watcher===false?' (live non attivo)':'')+': le notifiche push non partono.';
   if(Date.now()-_srvNetChk.at>60000){_srvNetChk.at=Date.now();
     fetch(RT_DB_URL+'/serverStatus/pc.json?x='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(v=>{
-      const fresh=v&&v.at&&Date.now()-v.at<5*60000&&v.watcher!==false;
+      const fresh=v&&v.at&&rtNow()-v.at<5*60000&&v.watcher!==false;
       _srvNetChk.res=fresh?'app':'server';
       if(fresh){dlog('Stato server aggiornato sul database ma non nell\'app: mi ricollego','warn');try{_fbDb.goOffline();setTimeout(()=>{try{_fbDb.goOnline();}catch(_){}},800);}catch(_){}}
       renderServerBanner();}).catch(()=>{_srvNetChk.res='app';renderServerBanner();});}
