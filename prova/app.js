@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2250';
+var RT_JS_BUILD='2026-11-28-2300';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -61,6 +61,9 @@ onValue=function(r,cb,errOrOpts){
    (< > "): diventano ‹ › ″. Cosi' un nome, un team, una nota o il nome di una gara non possono piu' far eseguire codice, in
    NESSUNA schermata, anche dove il testo viene inserito senza protezione. Non tocca i nodi che contengono HTML scritto dal
    server apposta (storico avvisi, live). Sulla copia del 28/11 nessun dato di gara contiene questi caratteri. */
+/* 28/11/2026 (Fable, notte): la stessa difesa vale anche per le letture fatte una volta sola e per quelle dirette (bozze delle gare,
+   calendario, storico del pilota, programma di un'altra gara, entry list riletta, luoghi, consumi): passano da _rtNeutroVal.
+   La prova tools/test_letture.js fallisce se ne compare una nuova senza. */
 var _RT_HTML_OK=/\/(alertsLog|liveRelay|notifLog)(\/|$)/;
 function _rtNeutro(v,r){
   try{var u=String(((r&&r.ref)||r||'').toString());if(_RT_HTML_OK.test(u))return v;}catch(e){}
@@ -1419,8 +1422,22 @@ function catClass(cat){
   if(cat==='MINI GR3')return'cat-gr3';if(cat==='MINI U10')return'cat-u10';if(cat==='OK-NJ')return'cat-nj';if(cat==='OKN')return'cat-okn';
   /* 15/11/2026 (Andrea): le categorie cambiano da gara a gara: quelle non note prendono un colore stabile ricavato dal nome */
   const k=String(cat||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(!k)return'';
+  /* 28/11/2026 (Fable, notte): col colore ricavato solo dal nome, con 6 categorie nuove due finivano quasi sempre sullo stesso colore
+     (8 colori a caso: 9 volte su 10). Ora le categorie non note della gara prendono i colori in ordine (per nome): tutte diverse
+     fino a 8, stabili finche' l'entry list non cambia categorie. Chi non e' nell'entry list resta col colore ricavato dal nome. */
+  const d=_catDynMap();if(d.has(k))return'cat-dyn'+d.get(k);
   let hsh=0;for(let i=0;i<k.length;i++)hsh=(hsh*31+k.charCodeAt(i))>>>0;
   return'cat-dyn'+(hsh%8);
+}
+var _catDynEl=null,_catDynSig=null,_catDynM=new Map();
+const _CAT_NOTE=['KZ2','OK','OKJ','MINIGR3','MINIU10','OKNJ','OKN'];   // quelle col colore fisso qui sopra
+function _catDynMap(){
+  const el=typeof currentEntryList==='undefined'?null:currentEntryList,sig=window._rtElSig;
+  if(el===_catDynEl&&sig===_catDynSig)return _catDynM;
+  _catDynEl=el;_catDynSig=sig;_catDynM=new Map();
+  try{const ks=[...new Set(Object.values(el||{}).map(e=>e&&e.cat?String(e.cat).toUpperCase().replace(/[^A-Z0-9]/g,''):'').filter(x=>x&&_CAT_NOTE.indexOf(x)<0))].sort();
+    ks.forEach((x,i)=>_catDynM.set(x,i%8));}catch(e){}
+  return _catDynM;
 }
 // Normalizza i nomi categoria scritti in modi diversi dagli organizzatori
 function normCat(c){
@@ -2279,7 +2296,7 @@ function openCalendar(){
   if(calData){renderCalendar();return;}
   // 22/11/2026 (Andrea): calendario automatico. Alle gare di calendar.json si aggiungono quelle trovate dal server sui siti ufficiali
   // (calendarAuto/events: solo gare nuove). Se il nodo non risponde si mostra comunque calendar.json.
-  const auto=new Promise(res=>{const t=setTimeout(()=>res(null),4000);try{_fbDb.ref('calendarAuto').once('value').then(s=>{clearTimeout(t);res(s.val());}).catch(()=>{clearTimeout(t);res(null);});}catch(e){clearTimeout(t);res(null);}});
+  const auto=new Promise(res=>{const t=setTimeout(()=>res(null),4000);try{_fbDb.ref('calendarAuto').once('value').then(s=>{clearTimeout(t);res(_rtNeutroVal(s.val()));}).catch(()=>{clearTimeout(t);res(null);});}catch(e){clearTimeout(t);res(null);}});
   fetch('calendar.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>auto.then(a=>{
     const ids=new Set((d.events||[]).map(e=>e.id));
     const extra=Object.values((a&&a.events)||{}).filter(e=>e&&e.id&&!ids.has(e.id));
@@ -2344,7 +2361,7 @@ function addFromCalendar(id){
   window._calPendingId=e.id;window._calDraft=null;
   // Bozza entry list preparata dal server dai PDF ufficiali (drafts/<calId>): se c'è, la gara nasce con l'entry list
   try{_fbDb.ref('drafts/'+e.id).once('value').then(s=>{
-    const d=s.val();const n=d&&d.entryList?Object.keys(d.entryList).length:0;
+    const d=_rtNeutroVal(s.val());const n=d&&d.entryList?Object.keys(d.entryList).length:0;
     if(!n||window._calPendingId!==e.id)return;window._calDraft=d;
     const b=document.querySelector('.form-submit');
     if(b){const x=document.createElement('div');x.style.cssText='margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(79,214,156,.12);color:#4fd69c;font-size:13px';
@@ -2689,7 +2706,7 @@ function uploadMyPilots(event,raceId){
       const pilotsObj={};const newStatuses={};const newNotes={};const newTrack={};
       // First fetch current entry list
       fetch(RT_DB_URL+'/races/'+raceId+'/entryList.json')
-        .then(r=>r.json()).then(el=>{
+        .then(r=>r.json()).then(_rtNeutroVal).then(el=>{
           el=el||{};
           pilotsList.forEach(mp=>{
             const num=mp.num?mp.num.toString():(mp.number?mp.number.toString():'');
@@ -3163,7 +3180,7 @@ function loadPilotHistory(name){
   const k=histKeyOf(name);if(!k)return;
   try{_fbDb.ref('history/'+k).once('value').then(s=>{
     const el=document.getElementById('detail-hist');if(!el)return;
-    const h=s.val();if(!h)return;
+    const h=_rtNeutroVal(s.val());if(!h)return;
     /* 19/11/2026 (Andrea): risultati in gergo di gara — Qualifiche, Manche 1/2/3 (in ordine di programma), Prefinale, Finale.
        Niente coppie di gruppi (A-C...) e niente prove libere / warm up. */
     const entries=Object.entries(h).filter(x=>x[1]);
@@ -3197,7 +3214,7 @@ function loadPilotHistory(name){
     const need=entries.filter(([hk,r])=>Object.keys(r.result||{}).filter(isHeat).length>1);
     if(need.length){const orders={};Promise.all(need.map(([hk,r])=>{const rid=(hk.match(/^(race_\d+|[^_]+(?:_[^_]+)*?)(?:_\d{1,3})?$/)||[])[1]||hk;
       return Promise.all([_fbDb.ref('races/'+rid+'/schedule').once('value'),_fbDb.ref('races/'+rid+'/days').once('value')]).then(([ss,ds])=>{
-        const sc=ss.val()||{};let days=ds.val()||Object.keys(sc);if(!Array.isArray(days))days=Object.values(days);const o={};let i=0;
+        const sc=_rtNeutroVal(ss.val())||{};let days=_rtNeutroVal(ds.val())||Object.keys(sc);if(!Array.isArray(days))days=Object.values(days);const o={};let i=0;
         const nice=t=>{t=String(t||'').trim();if(!t)return'Manche';t=t.charAt(0).toUpperCase()+t.slice(1).toLowerCase();return t.replace(/^Manches$/,'Manche').replace(/^Heats$/,'Heat');};
         days.forEach(dn=>{let arr=sc[dn]||[];if(!Array.isArray(arr))arr=Object.values(arr);let ses='';
           arr.slice().sort((a,b)=>slotMins(a.time)-slotMins(b.time)).forEach(sl=>{i++;if(!sl)return;if(sl.session)ses=sl.session;   // il nome della sessione sta sul primo turno del blocco
@@ -6601,7 +6618,7 @@ window.loadAiUsage=loadAiUsage;
 async function openAiLog(){
   if(!isDelayAdmin())return;const esc=x=>String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button><button class="rem-back" onclick="openSettings()">← Impostazioni</button><div class="modal-title"><i class="ic ic-chip"></i> Registro AI</div><div id="ailog-body" class="sp-sub">Carico…</div>');
-  try{const d=await fetch(RT_DB_URL+'/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json());
+  try{const d=await fetch(RT_DB_URL+'/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json()).then(_rtNeutroVal);
     const L=Object.values(d||{}).sort((a,b)=>b.at-a.at);const el=document.getElementById('ailog-body');if(!el)return;
     const col=e=>/APPLICATO|riassunto|^ok|risposta/i.test(e)?'#22c55e':/riusato/i.test(e)?'#3b82f6':/diverso/i.test(e)?'#ef4444':'#f97316';
     const ico={timetable:'<i class="ic ic-calendar"></i>',classifica:'<i class="ic ic-note"></i>',controllo:'<i class="ic ic-search"></i>',decisione:'<i class="ic ic-flag"></i>',chat:'<i class="ic ic-chat"></i>'};
@@ -6905,7 +6922,7 @@ let _venues=null,_spBg=null;
 /* 27/11/2026 (revisione): lo sfondo arriva dal database e finisce dentro style="...": si accetta solo un'immagine vera */
 function spBgSafe(u){u=String(u||'');return /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(u)||/^https:\/\/[^\s"'()<>\\]+$/.test(u)?u:'';}
 function loadSpBg(){if(_spBg!==null)return;_spBg='';ref(db,'appAssets/mapBg/img').once('value').then(sn=>{_spBg=spBgSafe(sn.val());const vp=document.getElementById('sp-vp');if(vp&&_spBg){vp.style.setProperty('--spbg','url("'+_spBg+'")');vp.classList.add('hasbg');}}).catch(()=>{});}
-function loadVenues(){if(_venues!==null)return;_venues={};ref(db,'venues').once('value').then(sn=>{_venues=sn.val()||{};try{spotsAttachVenue();}catch(_){}try{renderAll();}catch(_){}}).catch(()=>{_venues={};});}
+function loadVenues(){if(_venues!==null)return;_venues={};ref(db,'venues').once('value').then(sn=>{_venues=_rtNeutroVal(sn.val())||{};try{spotsAttachVenue();}catch(_){}try{renderAll();}catch(_){}}).catch(()=>{_venues={};});}
 function raceVenue(){
   const r=(typeof races!=='undefined'&&races&&races[activeRaceId])||{};const c=String(r.circuit||r.name||'').toLowerCase();
   if(!_venues||!c)return null;
