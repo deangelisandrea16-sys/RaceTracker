@@ -8,7 +8,7 @@ function fn(nome) { const m = new RegExp('^function ' + nome + '\\(', 'm').exec(
     if (c === '/' && n === '/') { i = src.indexOf('\n', i); continue; } if (c === '/' && n === '*') { i = src.indexOf('*/', i) + 1; continue; }
     if (c === '"' || c === "'" || c === '`') { q = c; continue; } if (c === '{') d++; else if (c === '}') { d--; if (!d) return src.slice(m.index, i + 1); } } return ''; }
 const nuovo = /^function _catIndex\(/m.test(src);
-const codice = (nuovo ? 'var _catIxSig=null,_catIx={perN:{},perVecchia:{}},_catAvvisi={};' : '') + ['_canonCatNomi', '_catN', '_catIndex', 'canonCat'].map(fn).join('\n') + '\n;globalThis.__c=canonCat;';
+const codice = (nuovo ? 'var _catIxSig=null,_catIx={perN:{},perVecchia:{}},_catAvvisi={};var _catMemo=new Map(),_catMemoEl=null,_catMemoSig=null,_catMemoMap=null;' : '') + ['_canonCatNomi', '_catN', '_catIndex', '_canonCatEl', 'canonCat'].map(fn).join('\n') + '\n;globalThis.__c=canonCat;';
 const mk = el => { const ctx = vm.createContext({ window: {}, dlog() {}, console }); vm.runInContext('var currentEntryList=' + JSON.stringify(el) + ';' + codice, ctx); return ctx; };
 let ok = 0, ko = 0; const prova = (n, c, x) => { c ? ok++ : ko++; console.log((c ? '  ok  ' : '  NO  ') + n + (c || !x ? '' : '  → ' + x)); };
 const el = (...cats) => Object.fromEntries(cats.map((c, i) => [100 + i, { num: String(100 + i), cat: c }]));
