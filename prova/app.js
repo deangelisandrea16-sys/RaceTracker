@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2230';
+var RT_JS_BUILD='2026-11-28-2240';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -2949,6 +2949,12 @@ function slotHasRun(slot){
    Ufficiale = badge pieno; provvisoria o solo dal live = badge vuoto (bordo). corr = corretta dopo la pubblicazione. */
 var resultStatus={};
 function resStatusOf(cat,k){try{const c=resultStatus[String(cat||'').replace(/[.#$\[\]\/]/g,'_')]||{};return c[String(k).replace(/[.#$\[\]\/]/g,'_')]||null;}catch(e){return null;}}
+/* 28/11/2026 (Fable, notte): quando un pilota esce dalla classifica ufficiale (squalificato, escluso, non partito) il server toglie
+   la posizione e scrive il motivo in entryList/<num>/fuori/<chiave>. L'app non lo leggeva: al posto dell'arrivo restava la
+   posizione in griglia, come se il turno non fosse finito, e il rischio contava quella manche come ancora da correre. */
+function fuoriOf(e,k){try{const f=e&&e.fuori&&e.fuori[k];return f?String(f):'';}catch(x){return'';}}
+/* risultati per i conti: una manche con motivo "fuori" e senza posizione vale come corsa e non classificata ('—') */
+function resConFuori(e){const res=Object.assign({},(e&&e.result)||{});try{Object.keys((e&&e.fuori)||{}).forEach(k=>{if(e.fuori[k]&&(res[k]===undefined||res[k]===null||res[k]===''))res[k]='—';});}catch(x){}return res;}
 function gridBadge(num,slot){
   const k=slotKeyOf(slot);if(!k)return'';
   const e=currentEntryList[num]||{};let r=e.result&&e.result[k];
@@ -2958,6 +2964,9 @@ function gridBadge(num,slot){
     const old=e.result[['PAR-',String(activeDay).toUpperCase(),'-',f].join('')];
     if(old){const same=((currentSchedule||{})[activeDay]||[]).filter(x=>x&&x.type==='parity'&&x.cat===slot.cat&&String(x.filter||'').trim().toUpperCase()===f);
       const last=same.sort((a,b)=>slotMins(b.time)-slotMins(a.time))[0];if(last&&last.time===slot.time)r=old;}}catch(x){}}
+  const _fu=(r===undefined||r===null||r==='')?fuoriOf(e,k):'';
+  if(_fu&&slotHasRun(slot))
+    return['<span title="Fuori dalla classifica ufficiale: ',rtEsc(_fu),'" style="font-family:\'Chakra Petch\',sans-serif;font-size:11px;font-weight:900;color:#fff;background:#dc2626;border-radius:5px;padding:1px 7px;flex-shrink:0;white-space:nowrap;max-width:11em;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase"><i class="ic ic-close"></i> ',rtEsc(_fu),'</span>'].join('');
   const _out=(e.out&&e.out[k])||/^(X|DNF|DNS|RIT|AB|NC|RET|DSQ|SQ)/i.test(String(r||''));
   if(r!==undefined&&r!==null&&r!==''&&slotHasRun(slot)&&_out)
     return'<span title="Uscito: posizione in classifica" style="font-family:\'Chakra Petch\',sans-serif;font-size:12px;font-weight:900;color:#fff;background:#dc2626;border-radius:5px;padding:1px 7px;flex-shrink:0"><i class="ic ic-close"></i>'+(/^\d+$/.test(String(r))?' '+r+'°':/DSQ|SQ/i.test(String(r))?' SQ':'')+'</span>';
@@ -3157,7 +3166,7 @@ function loadPilotHistory(name){
     /* 19/11/2026 (Andrea): risultati in gergo di gara — Qualifiche, Manche 1/2/3 (in ordine di programma), Prefinale, Finale.
        Niente coppie di gruppi (A-C...) e niente prove libere / warm up. */
     const entries=Object.entries(h).filter(x=>x[1]);
-    const isHeat=k=>/^[A-H]-[A-H]$/.test(k)||/^(M|H)\d$/.test(k);
+    const isHeat=k=>/^[A-Z]-[A-Z]$/.test(k)||/^(M|H)\d$/.test(k);
     const draw=orders=>{
       el.innerHTML='<div class="form-label" style="margin-bottom:6px">Storico gare</div>'+entries.map(x=>x).sort((a,b)=>String(b[1].date||'').localeCompare(String(a[1].date||''))).map(([hk,r])=>{
         const res=r.result||{};const fmt=v=>/^\d+$/.test(String(v))?v+'°':esc(v);
@@ -5525,10 +5534,10 @@ function riskData(){
     const cut=riskCutOf(cat,list.length);
     // 15/11/2026: ritirato / non classificato ('—') = gara fatta, punti da ultimo (prima risultava 'manca')
     const rkP=v=>{const x=rkPts(v);if(x!==null)return x;return(v!==undefined&&v!==null&&String(v).trim()!=='')?list.length:null;};
-    const rows=list.map(([num,e])=>{let h=heatsForGroup(e.heats,e.group);const res=e.result||{};
+    const rows=list.map(([num,e])=>{let h=heatsForGroup(e.heats,e.group);const res=resConFuori(e);
       let pts=0,done=0;h.forEach(k=>{const v=rkP(res[k]);if(v!==null){pts+=v;done++;}});
       // 27/11/2026 (revisione): prefinali C/D (o piu') contate come A/B (prima solo PF-A e PF-B: chi correva la C risultava senza prefinale)
-      const pfK=Object.keys(res).filter(k=>/^PF-[A-H]$/.test(k)&&rkP(res[k])!==null).sort()[0];
+      const pfK=Object.keys(res).filter(k=>/^PF-[A-Z]$/.test(k)&&rkP(res[k])!==null).sort()[0];
       const pfDone=!catHasPF(cat)||!!pfK;if(pfDone&&catHasPF(cat)){pts+=rkP(res[pfK]);done++;}
       const left=Math.max(0,h.length-(done-(pfDone&&catHasPF(cat)?1:0)))+(pfDone?0:1);
       const heatsLeft=h.filter(k=>rkP(res[k])===null);
@@ -5540,7 +5549,7 @@ function riskData(){
       let need=null;
       if(r.left>0){for(let p=field;p>=1;p--){const mine=r.pts+rkPts(p)*r.left;let rank=1;rows.forEach(o=>{if(o!==r&&o.pts+o.avg*o.left<mine)rank++;});if(rank<=cut){need=p;break;}}}
       const status=r.left===0?(r.rank<=cut?'safe':'out'):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
-      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-H]-[A-H]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
+      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-Z]-[A-Z]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
       out.push({cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
     });
   });
@@ -5607,7 +5616,7 @@ function pfOf(p){const e=(currentEntryList||{})[p.num]||{};return String(e.prefi
    Confronto alla pari con la media penalita' per manche; a pari merito vale la qualifica.
    Dal 37° verificato: i primi 72 vanno in prefinale, 1° in A, 2° in B, 3° in A... (dispari A, pari B). E' una stima. */
 function pfForecast(cat){
-  const el=currentEntryList||{},C=canonCat(cat),isH=k=>/^[A-H]-[A-H]$/.test(k);
+  const el=currentEntryList||{},C=canonCat(cat),isH=k=>/^[A-Z]-[A-Z]$/.test(k);
   const ents=Object.entries(el).filter(([n,e])=>e&&canonCat(e.cat)===C);
   const size={};ents.forEach(([n,e])=>Object.keys(e.result||{}).filter(isH).forEach(k=>{size[k]=(size[k]||0)+1;}));
   const done=Object.keys(size);if(!done.length)return null;
@@ -6316,7 +6325,7 @@ function apexMatchFor(catTxt,sessTxt,startTxt){
     // 19/11/2026: prove senza pari/dispari (KZ2, OKN "All", liste di numeri)
     // 27/11/2026 (KZ2 "Free Practice" senza serie, in programma "1^ Serie"): anche le serie, il piu' vicino all'orario
     if(/(FREE|PRACT|WARM)/.test(ss)&&!/QUALIF/.test(ss))return x.type==='all'||x.type==='list'||x.type==='serie';
-    if(/HEAT|MANCHE/.test(ss)&&(m=ss.match(/\b([A-H])\s*-\s*([A-H])\b/)))return x.type==='group'&&f.toUpperCase().replace(/\s/g,'')===(m[1]+'-'+m[2]);
+    if(/HEAT|MANCHE/.test(ss)&&(m=ss.match(/\b([A-Z])\s*-\s*([A-Z])\b/)))return x.type==='group'&&f.toUpperCase().replace(/\s/g,'')===(m[1]+'-'+m[2]);
     // 27/11/2026 (KZ2 "Manche 1", categoria a gruppo unico: prima "Ordine cambiato? non trovata"): manche senza lettere di gruppo = turno
     // "tutti"/lista della categoria; con il numero (Manche 1, Heat 2) vince il turno con quel numero (M1, Manche 1), se il programma lo dice
     if(/HEAT|MANCHE/.test(ss)&&!/PREFINAL/.test(ss)){
