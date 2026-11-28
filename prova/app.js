@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2130';
+var RT_JS_BUILD='2026-11-28-2200';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -3242,11 +3242,24 @@ window.refreshPilotSearch=refreshPilotSearch;
 // ══════════════════════════════════════
 // TEAM
 // ══════════════════════════════════════
+/* 28/11/2026 (Fable, notte): porta un elemento al centro dello schermo. Le schede fuori dallo schermo non sono misurate finche' non
+   ci si arriva (vedi app.css): uno scorrimento animato verso un turno lontano si fermava prima. Qui si salta, si ricontrolla dopo
+   due disegni e si corregge (al massimo 4 volte). */
+function rtScrollCenter(el){
+  if(!el)return;let n=0;
+  const go=()=>{try{el.scrollIntoView({block:'center'});}catch(e){return;}n++;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const q=el.getBoundingClientRect();
+      if(Math.abs((q.top+q.bottom)/2-innerHeight/2)>60&&n<4)go();}));};
+  go();
+}
+window.rtScrollCenter=rtScrollCenter;
 function teamKey(name){return String(name||'').trim().toUpperCase().replace(/[.#$\[\]\/]/g,'_')||'_';}
 /* 18/11/2026 (Andrea): "AKM MOTORSPORT" e "ASD AKM MOTORSPORT" sono lo stesso team. Per confrontare i team si ignorano
    forme giuridiche (ASD, A.S.D., SSD, SRL, S.R.O., LTD, GMBH...), punteggiatura e accenti. La chiave salvata (teamKey) non cambia. */
 const TEAM_LEGAL=new Set(['ASD','SSD','SSDARL','SRL','SRLS','SNC','SAS','SPA','LTD','GMBH','BV','SL','SA','SRO','KFT','OY','AB','INC','LLC','SARL','SAS','EV','UG','AS','DOO']);
-function teamNorm(name){
+/* 28/11/2026 (Fable, notte): nel file c'erano DUE funzioni teamNorm; vale l'ultima dichiarata (piu' sotto, con TEAM/RACING TEAM),
+   quindi questa non e' mai stata usata. Rinominata per non ingannare chi legge: il comportamento dell'app non cambia. */
+function _teamNormNonUsata(name){
   return String(name||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\./g,'').replace(/[^A-Z0-9]+/g,' ')
     .trim().split(' ').filter(w=>w&&!TEAM_LEGAL.has(w)).join(' ');
 }
@@ -3254,7 +3267,14 @@ function sameTeam(a,b){const x=teamNorm(a),y=teamNorm(b);return!!x&&x===y;}
 function teamOfKey(t){return t&&(t.name||t.key);}
 function escAttr(s){return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');}
 // Piloti dell'entry list che appartengono al team, come oggetti simili ai piloti
+let _teCache=new Map(),_teEl=null,_teSig=null;   // 28/11/2026 (Fable, notte): iscritti di un team calcolati una volta per versione dell'entry list
 function teamEntrants(t){
+  if(currentEntryList!==_teEl||window._rtElSig!==_teSig){_teCache=new Map();_teEl=currentEntryList;_teSig=window._rtElSig;}
+  const ck=[t&&t.key,teamOfKey(t)].join('|');let c=_teCache.get(ck);
+  if(!c){c=_teamEntrantsCalc(t);_teCache.set(ck,c);}
+  return c.map(o=>Object.assign({},o));
+}
+function _teamEntrantsCalc(t){
   const out=[];
   Object.entries(currentEntryList).forEach(([num,e])=>{
     if(!e||!(teamKey(e.team)===t.key||sameTeam(e.team,teamOfKey(t))))return;
@@ -4593,7 +4613,7 @@ function renderSchedule(){
      (prima veniva persa su un render a dati vuoti e il Programma restava in un punto a caso) */
   if(scheduleNeedsScroll&&document.getElementById('slot-now')){
     scheduleNeedsScroll=false;
-    setTimeout(()=>{const nowEl=document.getElementById('slot-now');if(nowEl)nowEl.scrollIntoView({behavior:'smooth',block:'center'});},150);
+    setTimeout(()=>{const nowEl=document.getElementById('slot-now');if(nowEl)rtScrollCenter(nowEl);},150);
   }
   else if(scheduleNeedsScroll&&_ds!=='today'){ // giornata senza ORA: si parte dalla cima
     scheduleNeedsScroll=false;
@@ -4619,7 +4639,7 @@ window.setDay=setDay;
 
 function scrollToNow(){
   const nowEl=document.getElementById('slot-now');
-  if(nowEl){nowEl.scrollIntoView({behavior:'smooth',block:'center'});return;}
+  if(nowEl){rtScrollCenter(nowEl);return;}
   const sc=document.getElementById('schedule-content');
   if(sc){sc.scrollIntoView({behavior:'smooth',block:'start'});}
   else{window.scrollTo({top:0,behavior:'smooth'});}
@@ -4992,7 +5012,10 @@ function setTheme(light){const isL=document.body.classList.contains('light');if(
 window.setTheme=setTheme;
 function teamViewMode(){const v=userSettings.teamView;return v==='highlight'||v==='both'?v:'cards';}
 // nomi simili tra una gara e l'altra (es. "AKM MOTORSPORT SRL" = "AKM MOTORSPORT"): usato SOLO per ritrovare il colore del team
-function teamNorm(k){return String(k||'').toUpperCase().replace(/[._\-,'’()]/g,' ').replace(/\b(S\s?R\s?L\s?S?|S\s?P\s?A|S\s?N\s?C|S\s?A\s?S|A\s?S\s?D|S\s?S\s?D|LTD|GMBH|BV|SL|SA|TEAM|RACING TEAM)\b/g,' ').replace(/\s+/g,' ').trim();}
+/* 28/11/2026 (Fable, notte): teamNorm era la funzione piu' costosa del ridisegno del Programma (ogni team x ogni iscritto x ogni turno).
+   Stessa risposta di prima, ricordata per ogni nome. */
+const _teamNormMemo=new Map();
+function teamNorm(k){const s0=String(k||'');let r=_teamNormMemo.get(s0);if(r===undefined){r=s0.toUpperCase().replace(/[._\-,'’()]/g,' ').replace(/\b(S\s?R\s?L\s?S?|S\s?P\s?A|S\s?N\s?C|S\s?A\s?S|A\s?S\s?D|S\s?S\s?D|LTD|GMBH|BV|SL|SA|TEAM|RACING TEAM)\b/g,' ').replace(/\s+/g,' ').trim();if(_teamNormMemo.size>5000)_teamNormMemo.clear();_teamNormMemo.set(s0,r);}return r;}
 function teamColorSimilar(key){const tc=userSettings.teamColors||{};const n=teamNorm(key);if(n.length<3)return'';
   for(const [k,c] of Object.entries(tc)){const m=teamNorm(k);if(!m)continue;if(m===n||(Math.min(m.length,n.length)>=5&&(m.startsWith(n)||n.startsWith(m))))return c;}return'';}
 function teamColor(key){const c=(userSettings.teamColors||{})[key]||teamColorSimilar(key);if(c)return c;const i=teams.findIndex(t=>t.key===key);return TEAM_PALETTE[(i<0?0:i)%TEAM_PALETTE.length];}
@@ -6872,7 +6895,9 @@ function raceVenue(){
   return null;
 }
 /* 27/11/2026 (revisione): tracciato e riquadro della mappa finiscono dentro l'SVG: solo comandi e numeri, altrimenti niente mappa */
-function spMapOk(m){return !!(m&&typeof m.d==='string'&&/^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+eE-]+$/.test(m.d)&&/^\s*-?[\d.]+([\s,]+-?[\d.]+){3}\s*$/.test(String(m.vb||''))&&(m.w==null||isFinite(+m.w)));}
+const _spMapOkMemo=new WeakMap();   // 28/11/2026 (Fable, notte): il controllo del tracciato (testo lungo) si fa una volta per mappa, non a ogni pillola
+function spMapOk(m){if(!m||typeof m!=='object')return false;let r=_spMapOkMemo.get(m);if(r===undefined){r=_spMapOkCalc(m);_spMapOkMemo.set(m,r);}return r;}
+function _spMapOkCalc(m){return !!(m&&typeof m.d==='string'&&/^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+eE-]+$/.test(m.d)&&/^\s*-?[\d.]+([\s,]+-?[\d.]+){3}\s*$/.test(String(m.vb||''))&&(m.w==null||isFinite(+m.w)));}
 function venueMap(){if(_venues===null){loadVenues();return null;}const v=raceVenue();return v&&spMapOk(v.map)?v:null;}
 let _spView={r:0,z:1,x:0,y:0,t:0};
 function spViewKey(){const v=venueMap();return'rt_spview_'+(v?v.key:'');}

@@ -982,3 +982,8 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
 .day-tab{min-height:44px;display:inline-flex;align-items:center}
 .ov-btn{min-height:44px}
 .adv-search-mode .adv-mode-btn{min-height:44px}
+
+/* 28/11/2026 (Fable, notte): risposta al tocco nel Programma. Le schede dei turni fuori dallo schermo non vengono ne' misurate ne'
+   disegnate finche' non ci si scorre sopra (il browser tiene da parte l'altezza gia' vista). Meno lavoro a ogni tocco. */
+#schedule-content>.card{content-visibility:auto;contain-intrinsic-size:auto 220px}
+#pilots-list>.card,#entry-list-content>*{content-visibility:auto;contain-intrinsic-size:auto 200px}
