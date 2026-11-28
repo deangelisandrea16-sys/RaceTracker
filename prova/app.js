@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2000';
+var RT_JS_BUILD='2026-11-28-2010';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4712,19 +4712,28 @@ function relayStart(key){
 function apexPollStart(key,port){
   if(apexPollKey===key)return;apexPollKey=key;
   const id=Math.floor(Math.random()*1e9);let init=0,index=0,n=0,fails=0;
+  // 28/11/2026 (Fable): la richiesta ha un tempo massimo. Prima una richiesta rimasta appesa (rete del telefono, ritorno dal
+  // secondo piano) fermava il live finche' il telefono non si arrendeva. La fonte tiene la richiesta al massimo ATTESA_FONTE:
+  // oltre 8 volte tanto e' appesa, si chiude e si riparte. Al ritorno in primo piano una richiesta gia' vecchia si chiude subito.
+  const ATTESA_FONTE=1000,TEMPO_MAX=ATTESA_FONTE*8;let ctrl=null,partita=0;
+  const sveglia=()=>{if(!document.hidden&&ctrl&&Date.now()-partita>ATTESA_FONTE*3){try{ctrl.abort();}catch(e){}}};
+  document.addEventListener('visibilitychange',sveglia);
   const tick=async()=>{
-    if(apexPollKey!==key||apexWsKey!==key||!liveWindow().open){if(apexPollKey===key)apexPollKey='';return;}
+    if(apexPollKey!==key||apexWsKey!==key||!liveWindow().open){if(apexPollKey===key)apexPollKey='';document.removeEventListener('visibilitychange',sveglia);return;}
     if(document.hidden){setTimeout(tick,3000);return;}
+    let scade=null;
     try{
-      const r=await fetch('https://live-data.apex-timing.com/live-timing/commonv2/functions/live_ajax.php?version=1.0.0&init='+init+'&index='+index+'&port='+(port+4)+'&counter='+(n++)+'&duration=1000&id='+id+'&ignored=0',{cache:'no-store'});
+      ctrl=new AbortController();partita=Date.now();const c=ctrl;scade=setTimeout(()=>{try{c.abort();}catch(e){}},TEMPO_MAX);
+      const r=await fetch('https://live-data.apex-timing.com/live-timing/commonv2/functions/live_ajax.php?version=1.0.0&init='+init+'&index='+index+'&port='+(port+4)+'&counter='+(n++)+'&duration='+ATTESA_FONTE+'&id='+id+'&ignored=0',{cache:'no-store',signal:c.signal});
       const t=await r.text();const m=t.match(/^(\d+)@(\d+)@/);
       if(m){init=m[1];index=m[2];fails=0;const body=t.slice(m[0].length);
         if(body.trim()&&apexPollKey===key){const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}apexParse(body);}}
       else if(r.ok&&!t.trim())fails=0;   // risposta vuota = nessuna novita' (pista ferma)
       else fails++;
     }catch(e){fails++;}
+    finally{clearTimeout(scade);ctrl=null;}
     // dopo molti errori di fila si riprova da capo (anche il collegamento diretto)
-    if(fails>=30){apexPollKey='';apexWsKey='';setTimeout(()=>{if(!document.hidden&&liveWindow().open)apexConnect();},15000);return;}
+    if(fails>=30){document.removeEventListener('visibilitychange',sveglia);apexPollKey='';apexWsKey='';setTimeout(()=>{if(!document.hidden&&liveWindow().open)apexConnect();},15000);return;}
     setTimeout(tick,fails?3000:1000);
   };
   tick();
