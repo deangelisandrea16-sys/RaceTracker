@@ -1,0 +1,10 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+/kart_staging.html
+  Cache-Control: no-cache
+/prova/*
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache

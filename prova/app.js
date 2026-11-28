@@ -1,8 +1,13 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-1410';
+var RT_JS_BUILD='2026-11-28-2000';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
-var _fbApp=firebase.initializeApp({apiKey:"AIzaSyB2t6Rm0x-LIMD8iWF_cAUXzdsBUCz6Byg",authDomain:"karting-tools.firebaseapp.com",databaseURL:"https://karting-tools-default-rtdb.firebaseio.com",projectId:"karting-tools",storageBucket:"karting-tools.firebasestorage.app",messagingSenderId:"199360301984",appId:"1:199360301984:web:50252111fe9b47231232c5"});
+// Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
+// e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
+var RT_ENV=window.RT_ENV||{};
+var RT_FB=RT_ENV.firebase||{apiKey:"AIzaSyB2t6Rm0x-LIMD8iWF_cAUXzdsBUCz6Byg",authDomain:"karting-tools.firebaseapp.com",databaseURL:"https://karting-tools-default-rtdb.firebaseio.com",projectId:"karting-tools",storageBucket:"karting-tools.firebasestorage.app",messagingSenderId:"199360301984",appId:"1:199360301984:web:50252111fe9b47231232c5"};
+var RT_DB_URL=String(RT_FB.databaseURL||'').replace(/\/+$/,'');
+var _fbApp=firebase.initializeApp(RT_FB);
 var _fbDb=firebase.database();
 function ref(dbIgnored,path){return path?_fbDb.ref(path):_fbDb.ref();}
 function onValue(r,cb,errOrOpts){
@@ -1813,7 +1818,7 @@ async function runFirebaseTest(){
   // Step 1: REST API test on root
   dlog('Step 1: Test REST API root (shallow)...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/.json?shallow=true');
+    const r=await fetch(RT_DB_URL+'/.json?shallow=true');
     if(r.ok){const d=await r.json();dlog('REST root OK — chiavi: '+Object.keys(d||{}).join(', '),'ok');}
     else{dlog('REST root HTTP '+r.status,'err');}
   }catch(e){dlog('REST root: '+e.message,'err');}
@@ -1821,7 +1826,7 @@ async function runFirebaseTest(){
   // Step 2: REST on /tracker (old path)
   dlog('Step 2: Test REST /tracker...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/tracker.json?shallow=true');
+    const r=await fetch(RT_DB_URL+'/tracker.json?shallow=true');
     if(r.ok){const d=await r.json();dlog(d?'/tracker esiste — chiavi: '+Object.keys(d).join(', '):'/tracker è vuoto/null','ok');}
     else{dlog('/tracker HTTP '+r.status,'err');}
   }catch(e){dlog('/tracker: '+e.message,'err');}
@@ -1829,7 +1834,7 @@ async function runFirebaseTest(){
   // Step 3: REST on /races_index
   dlog('Step 3: Test REST /races_index...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/races_index.json');
+    const r=await fetch(RT_DB_URL+'/races_index.json');
     if(r.ok){const d=await r.json();dlog(d?'/races_index esiste — '+Object.keys(d).length+' gare':'/races_index vuoto — nessuna gara creata','ok');}
     else{dlog('/races_index HTTP '+r.status,'err');}
   }catch(e){dlog('/races_index: '+e.message,'err');}
@@ -1838,7 +1843,7 @@ async function runFirebaseTest(){
   if(activeRaceId){
     dlog('Step 4: Test REST /races/'+activeRaceId+'...','info');
     try{
-      const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/races/'+activeRaceId+'.json?shallow=true');
+      const r=await fetch(RT_DB_URL+'/races/'+activeRaceId+'.json?shallow=true');
       if(r.ok){const d=await r.json();dlog(d?'Gara attiva OK — chiavi: '+Object.keys(d).join(', '):'Gara attiva vuota','ok');}
       else{dlog('Gara attiva HTTP '+r.status,'err');}
     }catch(e){dlog('Gara attiva: '+e.message,'err');}
@@ -2591,7 +2596,7 @@ function uploadMyPilots(event,raceId){
       // For each pilot, look up in entry list to fill details
       const pilotsObj={};const newStatuses={};const newNotes={};const newTrack={};
       // First fetch current entry list
-      fetch('https://karting-tools-default-rtdb.firebaseio.com/races/'+raceId+'/entryList.json')
+      fetch(RT_DB_URL+'/races/'+raceId+'/entryList.json')
         .then(r=>r.json()).then(el=>{
           el=el||{};
           pilotsList.forEach(mp=>{
@@ -5269,7 +5274,7 @@ function renderServerBanner(){
   if(_srvNetChk.res==='app'){b.textContent='App non aggiornata da '+(min!==null?min+' min':'un po\'')+': connessione persa, mi ricollego… Se resta, ricarica l\'app.';}
   else b.textContent='Server notifiche fermo'+(min!==null?' da '+min+' min':'')+(serverStat&&serverStat.watcher===false?' (live non attivo)':'')+': le notifiche push non partono.';
   if(Date.now()-_srvNetChk.at>60000){_srvNetChk.at=Date.now();
-    fetch('https://karting-tools-default-rtdb.firebaseio.com/serverStatus/pc.json?x='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(v=>{
+    fetch(RT_DB_URL+'/serverStatus/pc.json?x='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(v=>{
       const fresh=v&&v.at&&Date.now()-v.at<5*60000&&v.watcher!==false;
       _srvNetChk.res=fresh?'app':'server';
       if(fresh){dlog('Stato server aggiornato sul database ma non nell\'app: mi ricollego','warn');try{_fbDb.goOffline();setTimeout(()=>{try{_fbDb.goOnline();}catch(_){}},800);}catch(_){}}
@@ -5329,7 +5334,7 @@ function askNotifOnce(){
   }catch(e){}
 }
 // ── Iscrizione alle notifiche push del server (chiave pubblica VAPID: non è un segreto) ──
-const PUSH_PUBLIC_KEY='BD_R-eZh5lukTHhIS5Vnp2RYrswxR9v_zGMZACft8Ump8f_3y3zAMztHzA8j9Zc7hl6XXOale3zVCBn46VKSEpw';
+const PUSH_PUBLIC_KEY=RT_ENV.pushKey||'BD_R-eZh5lukTHhIS5Vnp2RYrswxR9v_zGMZACft8Ump8f_3y3zAMztHzA8j9Zc7hl6XXOale3zVCBn46VKSEpw';
 function b64ToU8(b){const p='='.repeat((4-b.length%4)%4);const s=atob((b+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...s].map(c=>c.charCodeAt(0)));}
 function subKey(ep){let h=0;for(let i=0;i<ep.length;i++){h=((h<<5)-h+ep.charCodeAt(i))|0;}return'k'+(h>>>0).toString(36)+ep.length;}
 async function subscribePush(){
@@ -6414,7 +6419,7 @@ let _remQ='';
 async function loadAiUsage(force){
   try{if(!isDelayAdmin())return;const el=document.getElementById('ai-usage-txt');if(!el)return;
     const now=new Date(),mon=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
-    const B='https://karting-tools-default-rtdb.firebaseio.com/aiUsage/';
+    const B=RT_DB_URL+'/aiUsage/';
     const [m,lg,bu]=await Promise.all([fetch(B+mon+'.json').then(r=>r.json()),fetch(B+'log.json?orderBy=%22$key%22&limitToLast=3').then(r=>r.json()).catch(()=>null),fetch(B+'budgetUsd.json').then(r=>r.json()).catch(()=>null)]);
     const bud=parseFloat(bu)||5;
     const eur=x=>'≈ '+(x*0.93).toFixed(x<1?3:2).replace('.',',')+' €';
@@ -6430,7 +6435,7 @@ window.loadAiUsage=loadAiUsage;
 async function openAiLog(){
   if(!isDelayAdmin())return;const esc=x=>String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button><button class="rem-back" onclick="openSettings()">← Impostazioni</button><div class="modal-title"><i class="ic ic-chip"></i> Registro AI</div><div id="ailog-body" class="sp-sub">Carico…</div>');
-  try{const d=await fetch('https://karting-tools-default-rtdb.firebaseio.com/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json());
+  try{const d=await fetch(RT_DB_URL+'/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json());
     const L=Object.values(d||{}).sort((a,b)=>b.at-a.at);const el=document.getElementById('ailog-body');if(!el)return;
     const col=e=>/APPLICATO|riassunto|^ok|risposta/i.test(e)?'#22c55e':/riusato/i.test(e)?'#3b82f6':/diverso/i.test(e)?'#ef4444':'#f97316';
     const ico={timetable:'<i class="ic ic-calendar"></i>',classifica:'<i class="ic ic-note"></i>',controllo:'<i class="ic ic-search"></i>',decisione:'<i class="ic ic-flag"></i>',chat:'<i class="ic ic-chat"></i>'};

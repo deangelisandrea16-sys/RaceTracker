@@ -1,8 +1,8 @@
 {
  "name": "Race Tracker PROVA",
  "short_name": "RT Prova",
- "start_url": "./kart_staging.html",
- "scope": "./kart_staging.html",
+ "start_url": "./kart_staging",
+ "scope": "./",
  "display": "standalone",
  "orientation": "portrait",
  "background_color": "#0a0a0b",
