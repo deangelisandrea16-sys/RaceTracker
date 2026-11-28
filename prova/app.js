@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2310';
+var RT_JS_BUILD='2026-11-29-0020';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1417,27 +1417,69 @@ function saveSharedField(field,value){
 
 // ── HELPERS ──
 function cycleStatus(cur){const i=STATUS_CYCLE.indexOf(cur);return STATUS_CYCLE[(i+1)%STATUS_CYCLE.length];}
-function catClass(cat){
-  if(cat==='KZ2')return'cat-kz2';if(cat==='OK')return'cat-ok';if(cat==='OKJ')return'cat-okj';
-  if(cat==='MINI GR3')return'cat-gr3';if(cat==='MINI U10')return'cat-u10';if(cat==='OK-NJ')return'cat-nj';if(cat==='OKN')return'cat-okn';
-  /* 15/11/2026 (Andrea): le categorie cambiano da gara a gara: quelle non note prendono un colore stabile ricavato dal nome */
-  const k=String(cat||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(!k)return'';
-  /* 28/11/2026 (Fable, notte): col colore ricavato solo dal nome, con 6 categorie nuove due finivano quasi sempre sullo stesso colore
-     (8 colori a caso: 9 volte su 10). Ora le categorie non note della gara prendono i colori in ordine (per nome): tutte diverse
-     fino a 8, stabili finche' l'entry list non cambia categorie. Chi non e' nell'entry list resta col colore ricavato dal nome. */
-  const d=_catDynMap();if(d.has(k))return'cat-dyn'+d.get(k);
-  let hsh=0;for(let i=0;i<k.length;i++)hsh=(hsh*31+k.charCodeAt(i))>>>0;
-  return'cat-dyn'+(hsh%8);
+/* 29/11/2026 (Andrea): COLORI DELLE CATEGORIE PER ORGANIZZATORE, assegnati una volta e tenuti sempre.
+   Nessuna categoria scritta nel codice. catalogo/<ORGANIZZATORE>/colori/<CATEGORIA> = numero del colore: lo scrive il server
+   la prima volta che la categoria compare in una gara di quell'organizzatore (primo colore libero, nell'ordine dei numeri di
+   gara) e non cambia piu'. Finche' il catalogo non c'e' (o per le gare senza organizzatore) l'app calcola lo stesso risultato
+   da sola, con la stessa regola del server (monitor/colori.js: la prova tools/test_colori.js le confronta).
+   CAT_PAL = solo nomi di classi di colore (i nomi sono storici); l'ordine fa si' che una gara WSK tenga i colori di sempre. */
+const CAT_PAL=['cat-kz2','cat-ok','cat-okj','cat-u10','cat-gr3','cat-nj','cat-okn','cat-dyn0','cat-dyn1','cat-dyn2','cat-dyn3','cat-dyn4','cat-dyn5','cat-dyn6','cat-dyn7'];
+const _catK=c=>String(c==null?'':c).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Z0-9]/g,'');
+function catColoriCategorie(entryList){
+  const m=new Map();
+  Object.entries(entryList||{}).forEach(x=>{const e=x[1],k=e&&typeof e==='object'?_catK(e.cat):'';if(!k)return;
+    const v=parseInt(x[0]),val=isNaN(v)?Infinity:v;if(!m.has(k)||val<m.get(k))m.set(k,val);});
+  return[...m.entries()].sort((a,b)=>a[1]!==b[1]?(a[1]<b[1]?-1:1):(a[0]<b[0]?-1:a[0]>b[0]?1:0)).map(x=>x[0]);
 }
-var _catDynEl=null,_catDynSig=null,_catDynM=new Map();
-const _CAT_NOTE=['KZ2','OK','OKJ','MINIGR3','MINIU10','OKNJ','OKN'];   // quelle col colore fisso qui sopra
-function _catDynMap(){
-  const el=typeof currentEntryList==='undefined'?null:currentEntryList,sig=window._rtElSig;
-  if(el===_catDynEl&&sig===_catDynSig)return _catDynM;
-  _catDynEl=el;_catDynSig=sig;_catDynM=new Map();
-  try{const ks=[...new Set(Object.values(el||{}).map(e=>e&&e.cat?String(e.cat).toUpperCase().replace(/[^A-Z0-9]/g,''):'').filter(x=>x&&_CAT_NOTE.indexOf(x)<0))].sort();
-    ks.forEach((x,i)=>_catDynM.set(x,i%8));}catch(e){}
-  return _catDynM;
+function catColoriAssegna(catalogo,cats,n){
+  n=Number.isInteger(n)&&n>0?n:1;
+  const colori={},aggiunti=[],rotti=[],conta=new Array(n).fill(0),ok=v=>Number.isInteger(v)&&v>=0&&v<n;
+  Object.entries(catalogo&&typeof catalogo==='object'?catalogo:{}).forEach(x=>{if(ok(x[1])){colori[x[0]]=x[1];conta[x[1]]++;}else rotti.push(x[0]);});
+  [...new Set(cats||[])].forEach(k=>{if(!k||colori[k]!==undefined)return;
+    let i=conta.indexOf(0);if(i<0)i=conta.indexOf(Math.min.apply(null,conta));
+    colori[k]=i;conta[i]++;aggiunti.push(k);});
+  return{colori,aggiunti,rotti};
+}
+var _catColOrg=null,_catColCat=null,_catColVer=0,_catColOff=null;   // catalogo dell'organizzatore della gara aperta
+var _catColRaw;
+function _catColAscolta(){
+  let raw;try{raw=((typeof races!=='undefined'&&races&&races[activeRaceId])||{}).org;}catch(e){}
+  if(raw===_catColRaw&&_catColOrg!==null)return;                    // chiamata a ogni riga disegnata: deve costare niente
+  _catColRaw=raw;const org=_catK(raw);
+  if(org===_catColOrg)return;
+  try{if(_catColOff)_catColOff();}catch(e){}
+  _catColOrg=org;_catColCat=null;_catColVer++;_catColOff=null;
+  if(!org)return;
+  try{const r=ref(db,['catalogo/',org,'/colori'].join(''));
+    onValue(r,s=>{const v=s.val()||null;if(JSON.stringify(v)===JSON.stringify(_catColCat))return;
+      const prima=JSON.stringify([..._catMappa().entries()]);_catColCat=v;_catColVer++;
+      if(JSON.stringify([..._catMappa().entries()])!==prima){try{renderAll();}catch(e){}}});   // si ridisegna solo se un colore cambia davvero
+    _catColOff=()=>{try{off(r);}catch(e){}};}catch(e){}
+}
+var _catMapEl=null,_catMapSig=null,_catMapVer=-1,_catMapM=new Map();
+function _catMappa(){
+  const el=typeof currentEntryList==='undefined'?null:currentEntryList,sig=typeof window==='undefined'?null:window._rtElSig;
+  if(el===_catMapEl&&sig===_catMapSig&&_catMapVer===_catColVer)return _catMapM;
+  _catMapEl=el;_catMapSig=sig;_catMapVer=_catColVer;_catMapM=new Map();
+  try{const r=catColoriAssegna(_catColCat,catColoriCategorie(el),CAT_PAL.length);Object.keys(r.colori).forEach(k=>_catMapM.set(k,r.colori[k]));}catch(e){}
+  return _catMapM;
+}
+var _catClsMemo=new Map(),_catClsM=null,_catClsCM;
+function catClass(cat){
+  try{_catColAscolta();}catch(e){}
+  const m=_catMappa();
+  const cm=typeof window==='undefined'?null:window._rtCatMap;
+  if(m!==_catClsM||cm!==_catClsCM){_catClsM=m;_catClsCM=cm;_catClsMemo=new Map();}   // colori o nomi riconosciuti cambiati: si ricalcola
+  const c0=_catClsMemo.get(cat);if(c0!==undefined)return c0;
+  const c1=_catClassCalc(cat,m);_catClsMemo.set(cat,c1);return c1;
+}
+function _catClassCalc(cat,m){
+  const k=_catK(cat);if(!k)return'';
+  if(m.has(k))return CAT_PAL[m.get(k)%CAT_PAL.length];
+  try{const k2=_catK(canonCat(cat));if(k2&&m.has(k2))return CAT_PAL[m.get(k2)%CAT_PAL.length];}catch(e){}   // nome scritto in un altro modo (live, programma)
+  /* categoria che non e' in questa gara ne' nel catalogo: colore stabile ricavato dal nome */
+  let hsh=0;for(let i=0;i<k.length;i++)hsh=(hsh*31+k.charCodeAt(i))>>>0;
+  return CAT_PAL[hsh%CAT_PAL.length];
 }
 // Normalizza i nomi categoria scritti in modi diversi dagli organizzatori
 function normCat(c){
