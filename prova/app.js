@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2300';
+var RT_JS_BUILD='2026-11-28-2310';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -3619,7 +3619,15 @@ window.copyAllForEditor=copyAllForEditor;
 // ══════════════════════════════════════
 // ADVANCED SEARCH — shared helpers
 // ══════════════════════════════════════
-const CATS=['KZ2','OK','OKN','OKJ','MINI GR3','MINI U10','OK-NJ'];
+/* 28/11/2026 (Andrea): nessun elenco fisso di categorie. L'ordine e' quello dei numeri di gara: prima la categoria col numero
+   piu' basso. Vale per qualsiasi gara e organizzatore. Categorie senza numeri: in fondo, per nome. */
+function catOrdine(){
+  const m=new Map();
+  const vedi=(c,n)=>{if(!c)return;const k=canonCat(c),v=parseInt(n);if(isNaN(v))return;if(!m.has(k)||v<m.get(k))m.set(k,v);};
+  Object.entries(currentEntryList||{}).forEach(x=>vedi(x[1]&&x[1].cat,x[0]));
+  (pilots||[]).forEach(p=>vedi(p&&p.cat,p&&p.num));
+  return(a,b)=>{const x=m.has(a)?m.get(a):Infinity,y=m.has(b)?m.get(b):Infinity;return x!==y?(x<y?-1:1):String(a).localeCompare(String(b));};
+}
 
 // 28/11/2026 (Andrea): con i filtri attivi (EVID foto/video, stato, reel) la lista team conta solo i piloti che passano i filtri
 function getMyTeams(){
@@ -3644,8 +3652,8 @@ function buildCatGrid(containerId,onClickFn,activeCat){
   // Solo le categorie presenti: nell'Entry list quelle della gara, in Piloti/Programma quelle dei miei piloti
   const src=containerId.indexOf('el-')===0?Object.values(currentEntryList||{}).map(e=>e&&e.cat):pilots.map(p=>p.cat);
   const seen=new Map();src.forEach(c=>{if(!c)return;const k=canonCat(c);if(!seen.has(k))seen.set(k,c);});
-  const ord=CATS.map(canonCat);
-  const list=[...seen.entries()].sort((a,b)=>{const ia=ord.indexOf(a[0]),ib=ord.indexOf(b[0]);return(ia<0?99:ia)-(ib<0?99:ib);}).map(x=>x[1]);
+  const cmp=catOrdine();
+  const list=[...seen.entries()].sort((a,b)=>cmp(a[0],b[0])).map(x=>x[1]);
   if(!list.length){el.innerHTML='<div style="font-size:12px;color:var(--text4);padding:8px">Nessuna categoria</div>';return;}
   el.innerHTML=list.map(c=>{
     const cls=catClass(c);const isActive=activeCat===c;
