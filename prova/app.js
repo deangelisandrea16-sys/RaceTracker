@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-2010';
+var RT_JS_BUILD='2026-11-28-2030';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4764,53 +4764,10 @@ function apexEvaluate(why){
   const snap=apexSnapshot();if(!snap.length)return;
   apexEvaluatedKey=key;
   const mine=new Map(pilots.map(p=>[String(p.num),p]));
-  // Arrivo delle manche dal live: la pillola della griglia diventa subito verde con la posizione d'arrivo.
-  // Provvisorio: il controllo dai risultati ufficiali Apex lo corregge se cambia (reclami/penalità).
-  try{
-    const mh=ss.match(/HEATS?\s+([A-H])\s*-\s*([A-H])/);
-    // solo a manche davvero conclusa: il primo deve aver fatto tutti i giri del programma (o almeno 3 se il programma non li dice).
-    // Una partenza annullata o una bandiera rossa a inizio gara NON è un arrivo (14/11: la griglia era stata salvata come arrivo).
-    let _done=false;try{const L=apexLapInfo();_done=L.led!==null&&(L.tot?(L.led>=L.tot||(L.fin&&L.led>=L.tot-1)):L.led>=3);}catch(e){}
-    // Prove pari/dispari (warm-up, libere): a fine sessione la posizione del live (ordine per miglior giro)
-    const mp=ss.match(/\b(EVEN|ODD)\b/);
-    let _pfin=why==='finish';try{if(!_pfin)_pfin=apexLapInfo().fin;}catch(e){}
-    // 19/11/2026 (Andrea): arrivo delle prove PER TURNO (PR-<giorno>-<orario del turno>), anche per i turni "All" (KZ2, OKN)
-    // e per le liste di numeri. Il turno e' quello abbinato dal live (il piu' vicino all'orario, con il ritardo).
-    if(!mh&&/WARM|FREE|PRACT/.test(ss)&&!/QUALIF/.test(ss)&&activeRaceId&&_pfin){
-      const day=typeof autoDayName==='function'?autoDayName():activeDay;let pk='',inSlot=null;
-      try{const ms=apexMatchSlot();const sl=ms&&ms.slot;if(sl&&['parity','all','list','serie'].includes(sl.type)&&sl.time){pk=['PR-',String(day).toUpperCase(),'-',String(sl.time).replace(/[.:]/g,'_')].join('');
-        if(sl.type==='list'){const f=Array.isArray(sl.filter)?sl.filter:String(sl.filter||'').split(',');inSlot=new Set(f.map(v=>String(v).trim()));}}}catch(e){}
-      if(!pk&&mp)pk=['PAR-',String(day).toUpperCase(),'-',mp[1]].join('');
-      const u={};
-      if(pk)snap.forEach(x=>{
-        if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;if(inSlot&&!inSlot.has(String(x.num)))return;
-        e.result=e.result||{};
-        if(!e.result[pk]){e.result[pk]=String(x.pos);u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+pk]=String(x.pos);}
-      });
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}
-    }
-    // Qualifiche (serie S1/S2): posizione nella serie a fine sessione
-    const mq=ss.match(/QUALIF[^S]*S\s*(\d)/);
-    if(mq&&activeRaceId&&_pfin){const qk='Q-S'+mq[1];const u={};
-      snap.forEach(x=>{if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;e.result=e.result||{};
-        if(!e.result[qk]){e.result[qk]=String(x.pos);u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+qk]=String(x.pos);}});
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}}
-    // Prefinali e finale: arrivo provvisorio dal live (il server lo sostituisce con l'ufficiale), solo a gara conclusa
-    const mpf=rtPfGroup(ss)?[0,rtPfGroup(ss)]:null,mfi=/FINAL/.test(ss)&&!/PREFINAL/.test(ss);
-    if((mpf||mfi)&&activeRaceId&&_done){const fk=mpf?'PF-'+mpf[1]:'FIN';const u={};
-      snap.forEach(x=>{if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;e.result=e.result||{};
-        const v=String(x.pos);if(ltRetOf(x.num)){e.out=e.out||{};e.out[fk]=true;u['races/'+activeRaceId+'/entryList/'+x.num+'/out/'+fk]=true;}if(!e.result[fk]){e.result[fk]=v;u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+fk]=v;}});
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}}
-    if(mh&&activeRaceId&&_done){
-      const pair=[mh[1],mh[2]].sort().join('-');const u={};
-      snap.forEach(x=>{
-        if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;
-        e.result=e.result||{};
-        const v=String(x.pos);if(ltRetOf(x.num)){e.out=e.out||{};e.out[pair]=true;u['races/'+activeRaceId+'/entryList/'+x.num+'/out/'+pair]=true;}if(!e.result[pair]){e.result[pair]=v;u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+pair]=v;}
-      });
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}
-    }
-  }catch(e){console.warn('arrivi live',e);}
+  /* 28/11/2026 (Fable, solo ambiente di prova; correzione della revisione del 27/11): gli ARRIVI dal live li scrive solo il
+     server (watcher), sul turno deciso dal server. Prima li scriveva anche ogni telefono aperto, con regole diverse: sul
+     database vero di R3 92 arrivi nel turno sbagliato, 51 qualifiche doppie, posizioni doppie nelle prove e i FIN falsi dei
+     KZ2 (finale di R2 presa dalla fotografia vecchia del live). Un dato = un solo emettitore. */
   if(/QUALIF/.test(ss)){
     // classifica combinata delle serie: miglior giro per pilota
     const st=qualiStore();st[cat]=st[cat]||{};
