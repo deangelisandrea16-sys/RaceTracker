@@ -1,4 +1,4 @@
-/* rt-build:2026-11-29-0445 (deve essere uguale ad APP_BUILD della pagina: tools/test_build.js) */
+/* rt-build:2026-11-29-0525 (deve essere uguale ad APP_BUILD della pagina: tools/test_build.js) */
 /* Race Tracker — copia di prova: stile principale (14/11/2026, punto 9) */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 :root{
@@ -395,15 +395,18 @@ body.light .adv-cat-btn.cat-nj{border-color:#d97706;color:#d97706;}
 }
 
 /* ═══ TEMA "PADDOCK" (13/11/2026) — fusione proposte B+C. Per tornare indietro: eliminare questo blocco ═══ */
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-800-normal.woff2) format('woff2');font-weight:800 900;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-800-normal.woff2) format('woff2');font-weight:800;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-900-normal.woff2) format('woff2');font-weight:900;font-display:swap}
-@font-face{font-family:'Chakra Petch',Arial,sans-serif;src:url(../vendor/fonts/chakra-petch-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
-@font-face{font-family:'Chakra Petch',Arial,sans-serif;src:url(../vendor/fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700 900;font-display:swap}
+/* 29/11/2026 (Fable, notte): in queste 9 regole il nome del carattere era seguito dai ripieghi ('Barlow Condensed','Arial Narrow',Arial,sans-serif):
+   dentro @font-face non e' ammesso e il browser scartava la regola. I tre caratteri dell'app non si sono mai caricati (document.fonts vuoto):
+   tutto era disegnato col carattere di ripiego, piu' largo, e le etichette dei pulsanti uscivano tagliate (108 su uno schermo da 390 px). */
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-800-normal.woff2) format('woff2');font-weight:800 900;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-800-normal.woff2) format('woff2');font-weight:800;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-900-normal.woff2) format('woff2');font-weight:900;font-display:swap}
+@font-face{font-family:'Chakra Petch';src:url(../vendor/fonts/chakra-petch-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Chakra Petch';src:url(../vendor/fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700 900;font-display:swap}
 body:not(.light){
   --bg:#0d0d0f;--bg2:#16161a;--bg3:#1d1d22;--border:#26262c;--border2:#33333a;
   --text:#f4f1ec;--text2:#d9d4cc;--text3:#a8a39b;--text4:#7a756e;
@@ -707,7 +710,8 @@ body.light{--hl-foto:#0284c7;--hl-video:#db2777;--hl-prio:#ca8a04}
 /* 15/11/2026 (Andrea): testi delle pillole dei lavori sempre dentro la pillola (si rimpiccioliscono con lo schermo) */
 .tasks .task-btn{font-size:clamp(8.5px,2.45vw,11.5px)!important;padding:7px 4px!important;gap:3px!important;letter-spacing:0!important}
 .tasks .task-btn::before{width:5px!important;height:5px!important}
-@media (max-width:400px){.tasks .task-btn::before{display:none}.tasks .task-btn{padding:7px 3px!important}}
+/* 29/11/2026 (Fable, notte): era max-width:400px. Sui telefoni larghi (412-430 px) col pallino "PREGRIGLIA" usciva dal pulsante nel Programma (44 pulsanti a 430 px) */
+@media (max-width:500px){.tasks .task-btn::before{display:none}.tasks .task-btn{padding:7px 3px!important}}
 /* 15/11/2026 (Andrea): un po' di respiro tra la cornice (priorita'/foto/video) e il contenuto */
 .card-inner.hl-prio,.card-inner.hl-foto,.card-inner.hl-video,.card-inner.hl-both{padding-left:12px!important;padding-right:10px!important}
 .card-inner.hl-prio{padding-top:12px!important;padding-bottom:12px!important}
