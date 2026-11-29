@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0940';
+var RT_JS_BUILD='2026-11-29-1010';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4983,10 +4983,20 @@ function relayStart(key){
   const pad=n=>String(n).padStart(9,'0');
   const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}
     if(!window._rtLiveT){window._rtLiveT=Math.round(performance.now());try{dlog('Live collegato '+(window._rtLiveT/1000).toFixed(1)+' s dopo l\'apertura','ok');}catch(e){}}};
-  const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();
-    try{apexParse(String(v.text||''));}catch(e){console.warn('relay init',e);}alive();
-    childRef=base.child('d').orderByKey().startAfter(pad(seq));
-    childRef.on('child_added',s=>{try{apexParse(String(s.val()||''));}catch(e){console.warn('relay',e);}alive();});};
+  /* 29/11/2026 (Andrea, prova online: "da chiusa mi dava giro 0/10 con timer 00:00 per 5 secondi e poi ARRIVO"): la fotografia
+     del nostro server puo' essere vecchia di minuti (misurato: 14 minuti, "Lap 0/10", con 301 novita' dietro). Prima si mostrava
+     subito la fotografia vecchia e poi le novita' una alla volta. Ora si leggono fotografia + novita' arretrate in un colpo solo
+     e si disegna una volta sola, gia' allo stato di adesso; poi si ascoltano solo le novita' successive. */
+  const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();childRef=null;
+    const mySeq=seq;
+    const start=(txt,last)=>{if(relayKey!==key||seq!==mySeq)return;
+      try{apexParse(txt);}catch(e){console.warn('relay init',e);}alive();
+      childRef=base.child('d').orderByKey().startAfter(last);
+      childRef.on('child_added',s=>{try{apexParse(String(s.val()||''));}catch(e){console.warn('relay',e);}alive();});};
+    base.child('d').orderByKey().startAfter(pad(mySeq)).once('value').then(s=>{
+      let txt=String(v.text||''),last=pad(mySeq),n=0;s.forEach(c=>{txt+='\n'+String(c.val()||'');last=c.key;n++;});
+      window._rtLiveBack=n;start(txt,last);
+    }).catch(e=>{console.warn('relay arretrati',e);start(String(v.text||''),pad(mySeq));});};
   const onAt=s=>{const v=+s.val()||0;if(lastAt===null){lastAt=v;return;}if(v!==lastAt){lastAt=v;atSeen=Date.now();}};
   base.child('init').on('value',onInit);base.child('at').on('value',onAt);
   const wd=setInterval(()=>{if(relayKey!==key){clearInterval(wd);return;}
