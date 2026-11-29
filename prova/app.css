@@ -990,5 +990,8 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
 
 /* 28/11/2026 (Fable, notte): risposta al tocco nel Programma. Le schede dei turni fuori dallo schermo non vengono ne' misurate ne'
    disegnate finche' non ci si scorre sopra (il browser tiene da parte l'altezza gia' vista). Meno lavoro a ogni tocco. */
+/* 29/11/2026 (Andrea, prova online in gara: "se scorri il programma sparisce, non si vedono le prossime manche, il tasto ORA va
+   a scatti"): TOLTO. Le schede fuori schermo valevano 220 px stimati invece dei 240-1025 veri; a ogni ridisegno (di continuo con
+   la pista attiva) la pagina cambiava altezza di oltre 1000 px sotto il dito. Si torna al comportamento dell'app vera.
 #schedule-content>.card{content-visibility:auto;contain-intrinsic-size:auto 220px}
-#pilots-list>.card,#entry-list-content>*{content-visibility:auto;contain-intrinsic-size:auto 200px}
+#pilots-list>.card,#entry-list-content>*{content-visibility:auto;contain-intrinsic-size:auto 200px} */
