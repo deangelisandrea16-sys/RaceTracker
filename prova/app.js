@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1300';
+var RT_JS_BUILD='2026-11-29-1400';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -2267,6 +2267,17 @@ document.addEventListener('visibilitychange',function(){
   if(typeof activeTab!=='undefined'&&activeTab==='livetiming'&&Date.now()-_ltHiddenAt>3000)reloadLiveTiming();
 });
 let _ltTimer=null,_ltPaused=false;
+/* 29/11/2026 (Andrea, prova online: 'la striscia in alto e la riga PROSSIMA mostrano 3 piloti, il pannello 5'): i piloti dei team
+   seguiti (non miei) di un turno o di una finale, con la stessa regola del pannello PROSSIMA. skip = numeri gia' contati come miei. */
+function ltTeamNumsFor(sl,fcat,skip){const out=[],seen=new Set((skip||[]).map(String));
+  try{
+    if(fcat){const fc=canonCat(fcat),fdec=finalDecided(fcat);
+      teams.forEach(t=>teamEntrants(t).forEach(p=>{const e=(currentEntryList||{})[p.num]||{};const ok=fdec?(p.inFinal===true||e.inFinal===true):(!p.eliminated&&!e.eliminated);
+        if(canonCat(p.cat)!==fc||seen.has(String(p.num))||!ok)return;seen.add(String(p.num));out.push({num:p.num,t:followedTeamOf(p.num,e.team)||t});}));}
+    else if(sl)teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));out.push({num:p.num,t:followedTeamOf(p.num,((currentEntryList||{})[p.num]||{}).team)||t});}));
+  }catch(e){}
+  return out;}
+function ltTeamNumsHtml(tm,esc){return (tm||[]).map(x=>'<span style="color:'+teamColor(x.t.key)+'">#'+esc(x.num)+'</span>').join(' ');}
 function renderLtMyNums(){
   const box=document.getElementById('lt-mynums');if(!box)return;
   let slotsArr=[];let currentIdx=0;
@@ -2282,18 +2293,18 @@ function renderLtMyNums(){
      (prima, finiti i turni, restava ferma sull'ultimo turno della mattina) */
   const toM=t=>{const pr=String(t||'').split('.');return parseInt(pr[0])*60+parseInt(pr[1]||0);};
   const nowM=new Date().getHours()*60+new Date().getMinutes()-(scheduleDelay||0);
-  const all=slotsArr.map(sl=>({time:sl.time,label:sl.label||sl.cat||'',ps:pilotsForSlot(sl)}));
+  const all=slotsArr.map(sl=>({time:sl.time,label:sl.label||sl.cat||'',sl:sl,ps:pilotsForSlot(sl)}));
   if(_today===currentDays[currentDays.length-1])[].concat(currentFinals||[]).filter(Boolean).forEach(f=>{
     const ac=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat));const fin=ac.filter(p=>p.inFinal);
-    all.push({time:f.time,label:'FINALE '+(f.cat||''),fc:canonCat(f.cat),ps:fin.length?fin:ac.filter(p=>!p.eliminated)});});
+    all.push({time:f.time,label:'FINALE '+(f.cat||''),fc:canonCat(f.cat),fcat:f.cat,ps:fin.length?fin:ac.filter(p=>!p.eliminated)});});
   all.sort((a,b)=>toM(a.time)-toM(b.time));
   let ni=-1;all.forEach((it,i)=>{if(toM(it.time)<=nowM)ni=i;});
   const _lf=liveFinalCat();if(_lf){const li=all.findIndex(it=>it.fc===_lf);if(li>=0)ni=li;}
   const items=[];
   all.forEach(function(it,i){
     if(i<ni)return;const isNow=i===ni;
-    if(!it.ps.length&&!isNow)return;
-    items.push({time:it.time,label:it.label,nums:it.ps.map(function(p){return p.num;}),now:isNow});
+    const tm=ltTeamNumsFor(it.sl,it.fcat,it.ps.map(function(p){return p.num;}));if(!it.ps.length&&!tm.length&&!isNow)return;
+    items.push({time:it.time,label:it.label,nums:it.ps.map(function(p){return p.num;}),tm:tm,now:isNow});
   });
   if(!items.length){box.style.display='none';box.innerHTML='';if(_ltTimer){clearInterval(_ltTimer);_ltTimer=null;}return;}
   box.style.display='block';
@@ -2303,7 +2314,7 @@ function renderLtMyNums(){
       return '<div'+(it.now?' id="lt-mini-now"':'')+' style="flex-shrink:0;display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid '+(it.now?'var(--accent)':'var(--border2)')+';background:'+(it.now?'var(--accent-dim)':'var(--bg2)')+'">'
         +'<b style="color:#fbbf24;font-weight:900;font-size:13px;font-variant-numeric:tabular-nums">'+it.time+'</b>'
         +(it.label?'<span style="color:var(--text4);font-weight:700;font-size:10px;letter-spacing:.5px">'+rtEsc(it.label)+'</span>':'')
-        +'<span style="color:'+(it.now?'var(--accent)':'var(--text)')+';font-weight:800;font-size:13px;font-variant-numeric:tabular-nums">'+nums+'</span>'
+        +'<span style="color:'+(it.now?'var(--accent)':'var(--text)')+';font-weight:800;font-size:13px;font-variant-numeric:tabular-nums">'+(it.tm.length&&!it.nums.length?'':nums)+(it.tm.length?(it.nums.length?' ':'')+ltTeamNumsHtml(it.tm,rtEsc):'')+'</span>'
         +(it.now?'<span style="color:var(--accent);font-weight:800;font-size:8px;letter-spacing:1px">ORA</span>':'')
         +'</div>';
     }).join('')
@@ -6113,7 +6124,7 @@ function renderLtNext(){
     else teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));}catch(e){}
   mine.sort((a,b)=>(gpOf(a.p.num)||999)-(gpOf(b.p.num)||999)||(parseInt(a.p.num)||0)-(parseInt(b.p.num)||0));
   const head='<div style="font-size:11px;font-weight:800;color:var(--text3);margin-bottom:6px">'+esc(sl.time)+' '+esc(sl.label||sl.cat)+' '+esc(F?(fdec?'':'lista non ancora uscita'):slotFilterLabel(sl))
-    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.length+' tuoi'+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+(F?'':remLine(sl));
+    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.filter(x=>!x.ft).length+' tuoi'+(mine.some(x=>x.ft)?' + '+mine.filter(x=>x.ft).length+' team':'')+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+(F?'':remLine(sl));
   if(!mine.length)return head+'<div class="empty-state"><p>Nessun tuo pilota nel prossimo turno.</p></div>';
   return head+mine.map(({p,ft})=>{const no=String(p.num),gp=gpOf(no),isMine=!ft,ent=currentEntryList[no]||{};const nt=String((notes&&notes[no])||'').trim();
     // 28/11/2026 (Andrea): anche un pilota mio che e' in un team seguito ha il contorno colore team
@@ -6279,7 +6290,7 @@ function apexNextInfo(){
   if(!apexNext||!apexWsKey)return null;
   // 15/11 (Andrea): dopo l'ultima gara il live annuncia documenti ("Results booklet", premiazioni): non sono sessioni, niente riquadro
   if(/BOOKLET|RESULTS?\b|PREMIAZ|AWARD|PODIUM|CERIMON/i.test(String(apexNext.sess||'')))return null;
-  const out={cat:apexNext.cat,sess:apexNext.sess,warn:'',mine:[]};
+  const out={cat:apexNext.cat,sess:apexNext.sess,warn:'',mine:[],team:[]};
   try{
     const day=typeof autoDayName==='function'?autoDayName():'';let arr=(day&&currentSchedule[day])||[];arr=Array.isArray(arr)?arr:Object.values(arr);
     if(!arr.length)return out;
@@ -6288,11 +6299,11 @@ function apexNextInfo(){
     if(/FINAL/i.test(apexNext.sess)&&!/PRE/i.test(apexNext.sess)){
       const fl=[].concat(currentFinals||[]).filter(Boolean);const f=fl.find(x=>canonCat(x.cat)===canonCat(apexNext.cat));
       if(!f){out.warn='finale non trovata nel programma';return out;}
-      out.mine=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat)&&!p.eliminated&&(p.inFinal||!(currentEntryList[p.num]||{}).eliminated)).map(p=>p.num);return out;
+      out.mine=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat)&&!p.eliminated&&(p.inFinal||!(currentEntryList[p.num]||{}).eliminated)).map(p=>p.num);out.team=ltTeamNumsFor(null,f.cat,out.mine);return out;
     }
     const nm=apexMatchFor(apexNext.cat,apexNext.sess,null);
     if(!nm||!nm.slot){out.warn='non trovata nel programma di oggi';return out;}
-    out.mine=pilotsForSlot(nm.slot).map(p=>p.num);
+    out.mine=pilotsForSlot(nm.slot).map(p=>p.num);out.team=ltTeamNumsFor(nm.slot,null,out.mine);
     const cur=apexMatchSlot();const ci=cur&&cur.slot?arr.findIndex(x=>same(x,cur.slot)):-1;
     // 26/11/2026 (WSK R3, prove: il live trasmette solo alcuni turni): si avvisa solo se la categoria attesa e' gia' passata dal
     // live in questa gara (se non e' mai trasmessa, la sua assenza non dice nulla). Se il suo orario e' passato: "(non si e' vista)".
@@ -6311,7 +6322,7 @@ function renderApexNext(){
   if(!n){if(el.style.display!=='none')el.style.display='none';return;}
   const esc=x=>String(x||'').replace(/</g,'&lt;');
   const h='<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:10px;letter-spacing:1px;color:var(--text4)">PROSSIMA</span><span style="color:var(--text);text-transform:uppercase">'+esc(n.cat)+' · '+esc(n.sess)+'</span>'
-    +(n.mine.length?'<span style="color:var(--rt-orange)">'+n.mine.map(x=>'#'+esc(x)).join(' ')+'</span>':'')+'</div>'
+    +(n.mine.length?'<span style="color:var(--rt-orange)">'+n.mine.map(x=>'#'+esc(x)).join(' ')+'</span>':'')+ltTeamNumsHtml(n.team,esc)+'</div>'
     +(n.warn?'<div style="margin-top:4px;color:#facc15"><i class="ic ic-bell"></i> Ordine cambiato? '+esc(n.warn)+'</div>':'');
   if(el.innerHTML!==h)el.innerHTML=h;el.style.display='block';
 }
