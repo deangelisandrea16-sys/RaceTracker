@@ -1,9 +1,10 @@
+/* rt-build:2026-11-29-1530 (deve essere uguale ad APP_BUILD della pagina: tools/test_build.js) */
 /* Race Tracker — copia di prova: stile principale (14/11/2026, punto 9) */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 :root{
   --bg:#0a0b0f;--bg2:#161922;--bg3:#1e222e;
   --border:#262b38;--border2:#39404f;
-  --text:#f6f8fc;--text2:#dde2ec;--text3:#a7b0c0;--text4:#717c90;
+  --text:#f6f8fc;--text2:#dde2ec;--text3:#a7b0c0;--text4:#808b9f; /* 27/11/2026 (revisione): testo tenue leggibile al sole (contrasto 5.1 su card, prima 4.2) */
   --task-border:#39404f;--task-color:#a7b0c0;
   --modal-bg:#13161e;--input-bg:#0c0e14;
   --btn-bg:#222636;--btn-color:#f6f8fc;
@@ -20,13 +21,13 @@
 body.light{
   --bg:#eceef2;--bg2:#ffffff;--bg3:#f4f6fa;
   --border:#e0e3ea;--border2:#c6ccd6;
-  --text:#0b0d12;--text2:#1d222b;--text3:#4a5160;--text4:#828b9c;
+  --text:#0b0d12;--text2:#1d222b;--text3:#4a5160;--text4:#5f6878; /* 27/11/2026 (revisione): contrasto 4.8 (prima 2.9) */
   --task-border:#c6ccd6;--task-color:#5a6273;
   --modal-bg:#ffffff;--input-bg:#f1f3f7;
   --btn-bg:#eaecf1;--btn-color:#1d222b;
   --accent:#15a64a;--accent-dim:rgba(21,166,74,.12);
   --blue:#0a84ff;--blue-dim:rgba(10,132,255,.1);
-  --amber:#c8920a;--red:#e0352b;
+  --amber:#8a6400;--red:#e0352b; /* 27/11/2026 (revisione): ambra su bianco 5.4 (prima 2.8) */
   --glass:rgba(255,255,255,.72);
   --shadow:0 12px 30px -20px rgba(20,30,60,.4),0 1px 0 rgba(255,255,255,.6) inset;
   --shadow-pop:0 26px 60px -24px rgba(20,30,60,.45);
@@ -44,7 +45,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Segoe U
 .header-sub{font-size:10px;color:var(--text4);letter-spacing:2.5px;text-transform:uppercase;margin-bottom:3px;font-weight:700;}
 .header-title{font-size:23px;font-weight:800;color:var(--text);letter-spacing:-.02em;}
 .header-right{display:flex;gap:8px;align-items:center;}
-.theme-btn{background:var(--bg2);border:1px solid var(--border);border-radius:var(--pill);width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;color:var(--text);transition:transform .15s var(--ease);}
+.theme-btn{background:var(--bg2);border:1px solid var(--border);border-radius:var(--pill);width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;color:var(--text);transition:transform .15s var(--ease);}
 .theme-btn:active{transform:scale(.9);}
 .sync-status{font-size:10px;font-weight:700;color:var(--text4);letter-spacing:1px;}
 .sync-status.ok{color:var(--accent);}.sync-status.err{color:var(--red);}
@@ -178,7 +179,7 @@ body.light .track-btn.green{background:#dcfce7;border-color:#7fce9f;color:#15803
 body.light .track-btn.orange{background:#fef3c7;border-color:#edca7a;color:#b45309;}
 body.light .track-btn.red{background:#fee2e2;border-color:#f0a6a2;color:#b91c1c;}
 .track-session-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(55px,1fr));gap:7px;margin-top:8px;}
-.track-pilot-btn{padding:8px 4px;border-radius:var(--radius-xs);border:1px solid var(--border2);background:var(--bg3);cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;color:var(--text4);text-align:center;min-height:42px;display:flex;align-items:center;justify-content:center;transition:all .15s var(--ease);font-variant-numeric:tabular-nums;}
+.track-pilot-btn{padding:8px 4px;border-radius:var(--radius-xs);border:1px solid var(--border2);background:var(--bg3);cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;color:var(--text4);text-align:center;min-height:44px;display:flex;align-items:center;justify-content:center;transition:all .15s var(--ease);font-variant-numeric:tabular-nums;}
 .track-pilot-btn:active{transform:scale(.93);}
 .track-pilot-btn.green{background:#0c3a22;border-color:#1f7a44;color:#5ee79b;}
 .track-pilot-btn.orange{background:#37260a;border-color:#9a6411;color:#fbbf24;}
@@ -394,15 +395,18 @@ body.light .adv-cat-btn.cat-nj{border-color:#d97706;color:#d97706;}
 }
 
 /* ═══ TEMA "PADDOCK" (13/11/2026) — fusione proposte B+C. Per tornare indietro: eliminare questo blocco ═══ */
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
-@font-face{font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/barlow-condensed-latin-800-normal.woff2) format('woff2');font-weight:800 900;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-800-normal.woff2) format('woff2');font-weight:800;font-display:swap}
-@font-face{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;src:url(../vendor/fonts/saira-condensed-latin-900-normal.woff2) format('woff2');font-weight:900;font-display:swap}
-@font-face{font-family:'Chakra Petch',Arial,sans-serif;src:url(../vendor/fonts/chakra-petch-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
-@font-face{font-family:'Chakra Petch',Arial,sans-serif;src:url(../vendor/fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700 900;font-display:swap}
+/* 29/11/2026 (Fable, notte): in queste 9 regole il nome del carattere era seguito dai ripieghi ('Barlow Condensed','Arial Narrow',Arial,sans-serif):
+   dentro @font-face non e' ammesso e il browser scartava la regola. I tre caratteri dell'app non si sono mai caricati (document.fonts vuoto):
+   tutto era disegnato col carattere di ripiego, piu' largo, e le etichette dei pulsanti uscivano tagliate (108 su uno schermo da 390 px). */
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Barlow Condensed';src:url(../vendor/fonts/barlow-condensed-latin-800-normal.woff2) format('woff2');font-weight:800 900;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-800-normal.woff2) format('woff2');font-weight:800;font-display:swap}
+@font-face{font-family:'Saira Condensed';src:url(../vendor/fonts/saira-condensed-latin-900-normal.woff2) format('woff2');font-weight:900;font-display:swap}
+@font-face{font-family:'Chakra Petch';src:url(../vendor/fonts/chakra-petch-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Chakra Petch';src:url(../vendor/fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700 900;font-display:swap}
 body:not(.light){
   --bg:#0d0d0f;--bg2:#16161a;--bg3:#1d1d22;--border:#26262c;--border2:#33333a;
   --text:#f4f1ec;--text2:#d9d4cc;--text3:#a8a39b;--text4:#7a756e;
@@ -430,7 +434,7 @@ body:not(.light){background:#0d0d0f}
 .note-txt{font-size:13px;font-weight:700;font-style:italic;color:#ffcc33;text-shadow:0 0 6px rgba(255,204,51,.55),0 0 1px rgba(255,204,51,.9)}body.light .note-txt{color:#a16207;text-shadow:0 0 4px rgba(250,204,21,.45)}
 .lt-ret{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:900;letter-spacing:.5px;vertical-align:middle;white-space:nowrap}.lt-ret.box{background:#475569}.ltbig.ret{opacity:.75;border-left:4px solid #dc2626}
 .lt-x{color:#ef4444;font-weight:900}.lt-x.so{color:#facc15}
-.lt-tasks{margin-top:8px}.lt-tasks .task-btn{min-height:40px}
+.lt-tasks{margin-top:8px}.lt-tasks .task-btn{min-height:44px}
 .slot-dur{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;font-weight:900;font-style:italic;font-size:22px;color:var(--text2);white-space:nowrap}.slot-dur s{color:var(--text4);font-size:16px}.slot-dur b{color:#fbbf24;font-weight:900}
 .slot-label{font-family:'Saira Condensed','Arial Narrow',Arial,sans-serif;font-weight:900;font-size:19px;text-transform:uppercase}
 .slot-now{border-color:var(--rt-orange)!important;box-shadow:0 0 0 1.5px var(--rt-orange),0 12px 34px -16px rgba(255,90,31,.55)!important}
@@ -599,7 +603,7 @@ body.big-text .content,body.big-text #lt-mytable{zoom:1.12}
 .scuderia-item.selected{background:var(--bg3)!important;color:var(--text)!important;box-shadow:inset 3px 0 0 var(--rt-orange)}
 .scuderia-list{max-height:280px!important}
 .prog-filter-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 8px;padding:10px 14px;border-radius:12px;background:var(--bg3);font-size:16px;font-weight:700;text-transform:uppercase}
-.prog-filter-chip button{background:none;border:1px solid var(--border2);color:var(--text2);border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;min-height:40px}
+.prog-filter-chip button{background:none;border:1px solid var(--border2);color:var(--text2);border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;min-height:44px}
 .now-badge{color:var(--rt-live)!important}.now-badge::before{content:'● ';color:var(--rt-live)}
 
 /* Vista "Apex originale" rimossa: resta solo la classifica personalizzata */
@@ -706,7 +710,8 @@ body.light{--hl-foto:#0284c7;--hl-video:#db2777;--hl-prio:#ca8a04}
 /* 15/11/2026 (Andrea): testi delle pillole dei lavori sempre dentro la pillola (si rimpiccioliscono con lo schermo) */
 .tasks .task-btn{font-size:clamp(8.5px,2.45vw,11.5px)!important;padding:7px 4px!important;gap:3px!important;letter-spacing:0!important}
 .tasks .task-btn::before{width:5px!important;height:5px!important}
-@media (max-width:400px){.tasks .task-btn::before{display:none}.tasks .task-btn{padding:7px 3px!important}}
+/* 29/11/2026 (Fable, notte): era max-width:400px. Sui telefoni larghi (412-430 px) col pallino "PREGRIGLIA" usciva dal pulsante nel Programma (44 pulsanti a 430 px) */
+@media (max-width:500px){.tasks .task-btn::before{display:none}.tasks .task-btn{padding:7px 3px!important}}
 /* 15/11/2026 (Andrea): un po' di respiro tra la cornice (priorita'/foto/video) e il contenuto */
 .card-inner.hl-prio,.card-inner.hl-foto,.card-inner.hl-video,.card-inner.hl-both{padding-left:12px!important;padding-right:10px!important}
 .card-inner.hl-prio{padding-top:12px!important;padding-bottom:12px!important}
@@ -906,7 +911,7 @@ body.light .sp-vp.td .sp-track{stroke:#4a4e57}
 .rem-line span{color:var(--text3);font-weight:600}
 .rem-lbl{font-size:11px;font-weight:800;color:var(--text3);letter-spacing:.5px;margin:12px 0 6px;text-transform:uppercase}
 .rem-chips{display:flex;flex-wrap:wrap;gap:6px}
-.rem-chip{min-height:40px;padding:0 12px;border-radius:999px;border:1px solid var(--border2);background:var(--bg2);color:var(--text2);font-weight:800;font-size:13px}
+.rem-chip{min-height:44px;padding:0 12px;border-radius:999px;border:1px solid var(--border2);background:var(--bg2);color:var(--text2);font-weight:800;font-size:13px}
 .rem-chip.on{background:#fbbf24;border-color:#fbbf24;color:#0d0d0f}
 .rem-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .rem-item{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg2);border:1px solid rgba(251,191,36,.4);border-radius:10px;padding:8px 10px;font-size:13px}
@@ -948,7 +953,7 @@ body:not(.light){
 }
 body.light{
   --bg:#d9dde5;--bg3:#eceff4;--border:#d0d5de;--border2:#adb4c2;
-  --btn-bg:#dde1e8;--input-bg:#e9ecf2;--task-border:#adb4c2;--text4:#6f7788;
+  --btn-bg:#dde1e8;--input-bg:#e9ecf2;--task-border:#adb4c2;--text4:#5f6878; /* revisione-prova: testo tenue della revisione (contrasto 4.8, prima #6f7788) */
 }
 .task-btn:not(.green):not(.orange):not(.red){background:var(--btn-bg)}
 /* 27/11/2026 (Andrea): schede (piloti, turni, squadre) staccate dallo sfondo: bordo sottile e ombra leggera */
@@ -978,3 +983,24 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
 .tgrp-inner>.card{margin-bottom:0!important}
 .tgrp-wrap.closed .tgrp-inner{padding:0;margin:0}
 @media (prefers-reduced-motion:reduce){.tgrp-wrap,.tgrp-chev,.tgrp-head{transition:none}}
+/* 27/11/2026 (revisione): aree di tocco da almeno 44 px (regola del progetto, uso in pista con i guanti/in movimento) */
+.day-tab{min-height:44px;display:inline-flex;align-items:center}
+.ov-btn{min-height:44px}
+.adv-search-mode .adv-mode-btn{min-height:44px}
+
+/* 28/11/2026 (Fable, notte): risposta al tocco nel Programma. Le schede dei turni fuori dallo schermo non vengono ne' misurate ne'
+   disegnate finche' non ci si scorre sopra (il browser tiene da parte l'altezza gia' vista). Meno lavoro a ogni tocco. */
+/* 29/11/2026 (Andrea, prova online in gara: "se scorri il programma sparisce, non si vedono le prossime manche, il tasto ORA va
+   a scatti"): TOLTO. Le schede fuori schermo valevano 220 px stimati invece dei 240-1025 veri; a ogni ridisegno (di continuo con
+   la pista attiva) la pagina cambiava altezza di oltre 1000 px sotto il dito. Si torna al comportamento dell'app vera.
+#schedule-content>.card{content-visibility:auto;contain-intrinsic-size:auto 220px}
+#pilots-list>.card,#entry-list-content>*{content-visibility:auto;contain-intrinsic-size:auto 200px} */
+
+/* 29/11/2026 (Andrea, prova online: "ho scorso velocemente il programma e ha fatto fatica a renderizzarsi"): tolta la sfocatura
+   dello sfondo dalle barre sempre a schermo (testata, barra in basso, tasti ORA/su/giu'). A ogni fotogramma di scorrimento il
+   telefono doveva risfocare tutto quello che passa sotto. Stesso colore del tema, pieno invece che trasparente. */
+.header,.tabbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}
+.fab-now,.fab-top{-webkit-backdrop-filter:none;backdrop-filter:none}
+.fab-top{background:rgba(29,29,34,.94)!important}
+/* 29/11/2026 (Andrea): tasto unico PISTA (apre la piantina dei punti di scatto e mostra il conteggio) */
+.task-btn.pista-pill .pp-n{font-weight:700;opacity:.85;margin-left:1px;letter-spacing:0}

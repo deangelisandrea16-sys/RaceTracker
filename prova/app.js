@@ -1,8 +1,13 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-28-1410';
+var RT_JS_BUILD='2026-11-29-1530';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
-var _fbApp=firebase.initializeApp({apiKey:"AIzaSyB2t6Rm0x-LIMD8iWF_cAUXzdsBUCz6Byg",authDomain:"karting-tools.firebaseapp.com",databaseURL:"https://karting-tools-default-rtdb.firebaseio.com",projectId:"karting-tools",storageBucket:"karting-tools.firebasestorage.app",messagingSenderId:"199360301984",appId:"1:199360301984:web:50252111fe9b47231232c5"});
+// Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
+// e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
+var RT_ENV=window.RT_ENV||{};
+var RT_FB=RT_ENV.firebase||{apiKey:"AIzaSyB2t6Rm0x-LIMD8iWF_cAUXzdsBUCz6Byg",authDomain:"karting-tools.firebaseapp.com",databaseURL:"https://karting-tools-default-rtdb.firebaseio.com",projectId:"karting-tools",storageBucket:"karting-tools.firebasestorage.app",messagingSenderId:"199360301984",appId:"1:199360301984:web:50252111fe9b47231232c5"};
+var RT_DB_URL=String(RT_FB.databaseURL||'').replace(/\/+$/,'');
+var _fbApp=firebase.initializeApp(RT_FB);
 var _fbDb=firebase.database();
 function ref(dbIgnored,path){return path?_fbDb.ref(path):_fbDb.ref();}
 function onValue(r,cb,errOrOpts){
@@ -15,6 +20,22 @@ function set(r,data){return r.set(data);}
 function off(r){r.off();}
 // db variable used throughout the code — point to the compat database instance
 var db=_fbDb;
+/* 27/11/2026 (revisione): sola lettura VERA quando l'amministratore guarda un altro utente. Prima la protezione era solo
+   in rtWrite: impostazioni, punti di scatto, viste della pista e conteggi scrivevano diretti nei dati dell'altro utente.
+   Ora ogni scrittura (set/update/remove/push/transaction) su un percorso che contiene il nome dell'utente guardato viene fermata qui. */
+(function(){try{
+  const P=firebase.database.Reference.prototype;
+  const pathOf=r=>{try{return decodeURIComponent(String(r.toString()).replace(/^[a-z]+:\/\/[^/]+\/?/i,''));}catch(_){return'';}};
+  const hit=(path,v)=>String(path||'').split('/').indexOf(v)>=0;
+  const stop=(path)=>{try{dlog('Sola lettura: scrittura su '+path+' fermata','warn');}catch(_){}try{if(!window._rtVaT||Date.now()-window._rtVaT>4000){window._rtVaT=Date.now();showToast&&showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}}catch(_){}return Promise.resolve();};
+  ['set','remove','setWithPriority','setPriority','transaction'].forEach(m=>{const o=P[m];if(typeof o!=='function')return;
+    P[m]=function(){const v=window._rtViewAs,pa=pathOf(this);if(v&&hit(pa,v))return stop(pa);return o.apply(this,arguments);};});
+  const ou=P.update;if(typeof ou==='function')P.update=function(d){const v=window._rtViewAs;
+    if(v&&d&&typeof d==='object'){const b=pathOf(this);if(hit(b,v)||Object.keys(d).some(k=>hit(b+'/'+k,v)))return stop(b||'/');}
+    return ou.apply(this,arguments);};
+  const op=P.push;if(typeof op==='function')P.push=function(val){const v=window._rtViewAs,pa=pathOf(this);
+    if(v&&hit(pa,v)&&arguments.length&&val!==undefined){stop(pa);return op.call(this);}return op.apply(this,arguments);};
+}catch(_){}})();
 // Override ref so ref(db,'path') works: db is ignored, path is used
 var _origRef=ref;
 ref=function(dbOrPath,path){
@@ -30,12 +51,31 @@ onValue=function(r,cb,errOrOpts){
     var origVal=snap.val.bind(snap);
     snap.val=function(){
       var v=origVal();
-      return _fixArrays(v);
+      return _rtNeutro(_fixArrays(v),r);
     };
     cb(snap);
   };
   _origOnValue(r,wrappedCb,errOrOpts);
 };
+/* 28/11/2026 (Fable): difesa unica all'ingresso. Ogni testo letto dal database perde i caratteri che servono a scrivere HTML
+   (< > "): diventano ‹ › ″. Cosi' un nome, un team, una nota o il nome di una gara non possono piu' far eseguire codice, in
+   NESSUNA schermata, anche dove il testo viene inserito senza protezione. Non tocca i nodi che contengono HTML scritto dal
+   server apposta (storico avvisi, live). Sulla copia del 28/11 nessun dato di gara contiene questi caratteri. */
+/* 28/11/2026 (Fable, notte): la stessa difesa vale anche per le letture fatte una volta sola e per quelle dirette (bozze delle gare,
+   calendario, storico del pilota, programma di un'altra gara, entry list riletta, luoghi, consumi): passano da _rtNeutroVal.
+   La prova tools/test_letture.js fallisce se ne compare una nuova senza. */
+var _RT_HTML_OK=/\/(alertsLog|liveRelay|notifLog)(\/|$)/;
+function _rtNeutro(v,r){
+  try{var u=String(((r&&r.ref)||r||'').toString());if(_RT_HTML_OK.test(u))return v;}catch(e){}
+  return _rtNeutroVal(v);
+}
+function _rtNeutroVal(v){
+  if(typeof v==='string')return /[<>"]/.test(v)?v.replace(/</g,'\u2039').replace(/>/g,'\u203a').replace(/"/g,'\u2033'):v;
+  if(v===null||typeof v!=='object')return v;
+  if(Array.isArray(v)){for(var i=0;i<v.length;i++)v[i]=_rtNeutroVal(v[i]);return v;}
+  Object.keys(v).forEach(function(k){v[k]=_rtNeutroVal(v[k]);});
+  return v;
+}
 function _fixArrays(obj){
   if(obj===null||obj===undefined||typeof obj!=='object')return obj;
   if(Array.isArray(obj)){return obj.map(_fixArrays);}
@@ -731,7 +771,7 @@ let currentUserId=getUserId();
 
 let _upHl='foto';
 function upHlHtml(){return[['foto','<i class="ic ic-hl-foto"></i><span>FOTO</span>'],['video','<i class="ic ic-hl-video"></i><span>VIDEO</span>']]
-  .map(([k,h])=>'<div class="hl-option hl-'+k+(_upHl===k?' active':'')+'" onclick="setUpHl(\''+k+'\')">'+h+'</div>').join('');}
+  .map(([k,h])=>'<div class="hl-option hl-'+k+(_upHl===k?' active':'')+'" onclick="setUpHl('+rtJsArg(k)+')">'+h+'</div>').join('');}
 function setUpHl(k){_upHl=k;const el=document.getElementById('up-hl');if(el)el.innerHTML=upHlHtml();}
 window.setUpHl=setUpHl;
 function showUserPicker(){
@@ -749,8 +789,8 @@ function showUserPicker(){
   let usersHtml='';
   if(savedUsers.length){
     usersHtml='<div style="margin-bottom:16px">'
-      +savedUsers.map(u=>'<button style="width:100%;padding:14px;background:var(--bg3);border:1.5px solid '+(u===currentUserId?'#22c55e':'var(--border2)')+';border-radius:10px;font-family:inherit;font-size:16px;font-weight:900;color:'+(u===currentUserId?'#22c55e':'var(--text)')+';cursor:pointer;margin-bottom:8px;letter-spacing:2px;text-transform:uppercase" onclick="selectSavedUser(\''+u+'\')">'
-        +u+(u===currentUserId?' <i class="ic ic-check"></i>':'')+'</button>').join('')
+      +savedUsers.map(u=>'<button style="width:100%;padding:14px;background:var(--bg3);border:1.5px solid '+(u===currentUserId?'#22c55e':'var(--border2)')+';border-radius:10px;font-family:inherit;font-size:16px;font-weight:900;color:'+(u===currentUserId?'#22c55e':'var(--text)')+';cursor:pointer;margin-bottom:8px;letter-spacing:2px;text-transform:uppercase" onclick="selectSavedUser('+rtJsArg(u)+')">'
+        +rtEsc(u)+(u===currentUserId?' <i class="ic ic-check"></i>':'')+'</button>').join('')
       +'</div>'
       +'<div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">'
       +'<div style="font-size:10px;color:var(--text4);font-weight:700;letter-spacing:1px;margin-bottom:8px">NUOVO UTENTE</div>';
@@ -908,6 +948,14 @@ function rtAuthStart(){
 const RT_ADMINS=['andrea','print'];   // 19/11/2026 (Andrea): super admin, per ora Andrea e Print
 const RT_ADMIN='andrea';
 let _rtReqOff=null;
+// 27/11/2026 (revisione): avviso breve a schermo. Era richiamato (richieste di accesso) ma non esisteva: non compariva nulla.
+function showToast(msg){try{let t=document.getElementById('rt-toast');if(!t){t=document.createElement('div');t.id='rt-toast';
+  t.style.cssText=['position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:10000;',
+    'background:var(--bg3,#222);color:var(--text,#fff);border:1px solid var(--border2,#444);border-radius:10px;padding:10px 14px;',
+    'font-size:13px;font-weight:700;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.4);pointer-events:none'].join('');document.body.appendChild(t);}
+  t.textContent=String(msg||'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>{t.style.display='none';},2600);}catch(e){}}
+window.showToast=showToast;
+function rtJsArg(x){return rtEsc(JSON.stringify(String(x==null?'':x)));}   // 27/11/2026 (revisione): stringa sicura dentro onclick="..."
 function rtEsc(x){return String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function rtCleanName(x){return String(x||'').trim().toLowerCase().replace(/[.#$\[\]\/]/g,'').slice(0,30);}
 function rtRequestScreen(u,msg){
@@ -942,10 +990,23 @@ function rtAgo(t){if(!t)return'mai';const m=Math.round((Date.now()-t)/60000);if(
 function rtAvatar(n){const c=['#22c55e','#f59e0b','#3b82f6','#ef4444','#a855f7','#14b8a6','#ec4899'];let x=0;String(n).split('').forEach(ch=>x+=ch.charCodeAt(0));
   return['<div class="adm-av" style="background:',c[x%c.length],'">',rtEsc(String(n).charAt(0).toUpperCase()),'</div>'].join('');}
 // pannello admin: richieste, utenti, mail
+/* 29/11/2026 (Andrea, prova online: "leggero lag nel menu utenti"): a ogni apertura e a ogni cambio di scheda il pannello
+   rileggeva quattro nodi dal database prima di disegnarsi. Ora si disegna subito con gli ultimi dati letti e li aggiorna
+   in secondo piano: si ridisegna da solo solo se sono cambiati e il pannello e' ancora aperto. */
+let _rtAdmData=null,_rtAdmSig='';
 function rtAdminPanel(){
   if(!rtIsAdmin())return;
+  if(_rtAdmData)rtAdminDraw(_rtAdmData);
+  const subito=!!_rtAdmData;
   Promise.all(['settings','authRequests','authEmails','authMap'].map(k=>new Promise(res=>onValue(ref(db,k),s=>res(s.val()||{}),{onlyOnce:true}))))
-  .then(([st,rq,em,mp])=>{
+  .then(d=>{let sig='';try{sig=JSON.stringify([Object.keys(d[0]).sort(),d[1],d[2],d[3]]);}catch(e){sig=String(Date.now());}
+    const cambiato=sig!==_rtAdmSig;_rtAdmData=d;_rtAdmSig=sig;
+    const m=document.getElementById('modal'),aperto=!!(m&&m.style.display!=='none'&&m.querySelector('.adm'));   // solo se il pannello e' ancora quello a schermo
+    if(!subito||(cambiato&&aperto))rtAdminDraw(d);});
+}
+function rtAdminDraw(_d){
+  if(!rtIsAdmin())return;
+  (([st,rq,em,mp])=>{
     const users=new Set(Object.keys(st));Object.values(em).forEach(v=>users.add(String(v)));users.delete('utente prova');
     const rqk=Object.keys(rq),emk=Object.keys(em).sort();
     // ultimo accesso e mail per utente
@@ -958,23 +1019,23 @@ function rtAdminPanel(){
       if(!rqk.length)h.push('<div class="adm-empty">Nessuna richiesta in attesa</div>');
       rqk.forEach(k=>{const r=rq[k];h.push('<div class="adm-card adm-req"><div class="adm-row">',rtAvatar(r.name),'<div class="adm-who"><div class="adm-mail">',rtEsc(r.email),'</div><div class="adm-sub">',rtAgo(r.at),'</div></div></div>',
         '<label class="adm-lbl">Entra come</label><input class="form-input adm-in" id="rq-',rtEsc(k),'" value="',rtEsc(r.name),'" autocomplete="off">',
-        '<div class="adm-btns"><button class="adm-btn ok" onclick="rtApprove(\'',rtEsc(k),'\')">APPROVA</button><button class="adm-btn no" onclick="rtReject(\'',rtEsc(k),'\')">RIFIUTA</button></div></div>');});
+        '<div class="adm-btns"><button class="adm-btn ok" onclick="rtApprove(',rtJsArg(k),')">APPROVA</button><button class="adm-btn no" onclick="rtReject(',rtJsArg(k),')">RIFIUTA</button></div></div>');});
     }else if(_rtAdmTab==='usr'){
       [...users].sort().forEach(n=>{const i=info[n]||{last:0,mails:[]},adm=RT_ADMINS.includes(n),me=n===currentUserId;
         h.push('<div class="adm-card',me?' me':'','"><div class="adm-row">',rtAvatar(n),'<div class="adm-who"><div class="adm-name">',rtEsc(n.toUpperCase()),
           '<span class="adm-role',adm?' sa':'','">',adm?'SUPER ADMIN':'UTENTE','</span></div><div class="adm-sub">',i.mails.length?rtEsc(i.mails.join(', ')):'nessuna mail collegata',' · ',rtAgo(i.last),'</div></div>',
-          me?'<span class="adm-now">IN USO</span>':['<button class="adm-btn sm" onclick="rtViewAs(\'',rtEsc(n),'\')">GUARDA</button>'].join(''),'</div></div>');});
+          me?'<span class="adm-now">IN USO</span>':['<button class="adm-btn sm" onclick="rtViewAs(',rtJsArg(n),')">GUARDA</button>'].join(''),'</div></div>');});
       h.push('<button class="adm-btn ghost" onclick="location.href=location.pathname+\'?user=utente%20prova\'">UTENTE PROVA (test)</button>');
     }else{
       h.push('<div class="adm-card"><label class="adm-lbl">Abilita una mail</label><input class="form-input adm-in" id="ad-email" type="email" inputmode="email" placeholder="mail@esempio.it" autocomplete="off">',
         '<input class="form-input adm-in" id="ad-name" placeholder="nome utente (es. ricky)" autocomplete="off"><button class="adm-btn ok" onclick="rtAdminAdd()">ABILITA</button></div>');
       emk.forEach(k=>{const n=String(em[k]),used=Object.values(mp).some(v=>v&&rtEmailKey(v.email)===k),lock=RT_ADMINS.includes(n)||rtEmailKey((_fbAuth.currentUser||{}).email)===k;
         h.push('<div class="adm-card"><div class="adm-row">',rtAvatar(n),'<div class="adm-who"><div class="adm-mail">',rtEsc(k.replace(/,/g,'.')),'</div><div class="adm-sub">→ <b>',rtEsc(n.toUpperCase()),'</b>',used?'':' · mai entrato','</div></div>',
-          lock?'<span class="adm-now"><i class="ic ic-lock"></i></span>':['<button class="adm-btn sm no" onclick="rtUnlink(\'',rtEsc(k),'\')">SCOLLEGA</button>'].join(''),'</div></div>');});
+          lock?'<span class="adm-now"><i class="ic ic-lock"></i></span>':['<button class="adm-btn sm no" onclick="rtUnlink(',rtJsArg(k),')">SCOLLEGA</button>'].join(''),'</div></div>');});
     }
     h.push('<button class="adm-btn ghost" onclick="rtLogout()">ESCI DA QUESTO TELEFONO</button></div>');
     openModal(h.join(''));
-  });
+  })(_d);
 }
 function rtApprove(k){
   if(!rtIsAdmin())return;
@@ -999,7 +1060,10 @@ function rtUnlink(k){
 }
 function rtViewAs(n){
   if(!rtIsAdmin())return;
-  currentUserId=n;try{localStorage.setItem('rt_user',n);}catch(e){}
+  currentUserId=n;
+  window._rtViewAs=(n!==_rtAuthUser)?n:'';
+  // 27/11/2026 (revisione): l'utente guardato non resta salvato: alla riapertura l'app riparte dal proprio nome
+  try{if(!window._rtViewAs)localStorage.setItem('rt_user',n);}catch(e){}   // 27/11/2026 (revisione): guardare un altro utente = sola lettura
   closeModal();updateUserHeader();if(activeRaceId)listenRaceData(activeRaceId);
 }
 window.rtApprove=rtApprove;window.rtReject=rtReject;window.rtAdminAdd=rtAdminAdd;window.rtUnlink=rtUnlink;window.rtViewAs=rtViewAs;window.rtAdminPanel=rtAdminPanel;
@@ -1082,6 +1146,7 @@ function showOfflineBanner(on){
   el.innerHTML='<i class="ic ic-offline"></i> Senza rete — dati'+(t?' delle '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0'):' salvati')+'. Le modifiche partono appena torna la rete.';
 }
 function watchConnection(){
+  try{onValue(ref(db,'.info/serverTimeOffset'),snap=>{_rtSrvOff=+snap.val()||0;});}catch(e){}
   try{onValue(ref(db,'.info/connected'),snap=>{
     clearTimeout(_rtOfflineTimer);
     if(snap.val()===true){_rtOfflineTimer=null;showOfflineBanner(false);if(initialized)setSyncStatus('ok');}
@@ -1127,7 +1192,7 @@ function listenRaces(){
       /* FIX 16/10/2026: niente piu' "prima gara della lista" (era la piu' vecchia, es. ACI con live WSK).
          Si sceglie la gara in corso oggi (startDate<=oggi<=endDate), altrimenti la piu' recente per createdAt. */
       const today=rtToday();
-      const ids=Object.keys(races).sort((a,b)=>String((races[b]||{}).createdAt||'').localeCompare(String((races[a]||{}).createdAt||'')));
+      const ids=Object.keys(races).filter(id=>!(races[id]||{}).hidden).sort((a,b)=>String((races[b]||{}).createdAt||'').localeCompare(String((races[a]||{}).createdAt||'')));
       const live=ids.find(id=>{const r=races[id]||{};return r.startDate&&r.endDate&&r.startDate<=today&&today<=r.endDate;});
       if(ids.length) switchRace(live||ids[0]);
       else{ initialized=true; renderAll(); }
@@ -1135,13 +1200,17 @@ function listenRaces(){
       /* FIX 17/10/2026: se la gara salvata e' gia' finita (endDate passata) e c'e' una gara in corso oggi, passa a quella */
       const _t=rtToday();
       const _cur=races[activeRaceId]||{};
-      const _isLive=id=>{const r=races[id]||{};return r.startDate&&r.endDate&&r.startDate<=_t&&_t<=r.endDate;};
+      const _isLive=id=>{const r=races[id]||{};return !r.hidden&&r.startDate&&r.endDate&&r.startDate<=_t&&_t<=r.endDate;};
       /* 17/11/2026: con piu' gare in corso nello stesso giorno (campionati diversi) si resta sulla gara scelta se e' in corso */
       const _live=_isLive(activeRaceId)?activeRaceId:Object.keys(races).find(_isLive);
       /* 17/10 v2 (idea di Andrea): all'apertura segue il badge IN CORSO (stessa regola: startDate<=oggi<=endDate). Solo al primo caricamento, cosi' una scelta manuale successiva resta. */
       if(_live&&_live!==activeRaceId&&!window._rtAutoPicked){ window._rtAutoPicked=true; switchRace(_live); }
       else { window._rtAutoPicked=true; updateRaceHeader(); if(activeTab==='gare') renderGare(); if(initialized) bootTab(); }
     }
+    /* 29/11/2026 (Andrea, prova online: "quando apro ci mette tanto a collegarsi al live e da' LIVE ASSENTE", circa 10 s):
+       con la gara gia' scelta il live partiva solo dai timer (3 s dopo l'avvio, poi ogni 20 s): se l'elenco gare arrivava dopo
+       il primo, si aspettava il secondo. Ora parte appena arriva l'elenco gare (il catalogo organizzazioni lo fa gia'). */
+    try{if(activeRaceId&&races[activeRaceId]&&!apexWsKey)apexConnect();}catch(e){}
   },err=>{setSyncStatus('err');dlog('races_index: '+err.message,'err');console.error(err);});
 }
 
@@ -1157,7 +1226,6 @@ function listenRaceData(raceId){
   if(!currentUserId){initialized=true;renderAll();return;}
   
   _rtBaseShared={};_rtBaseUser={};
-  const sharedRef=ref(db,'races/'+raceId);
   const userRef=ref(db,'races/'+raceId+'/users/'+currentUserId);
   let sharedData={};let userData={};let sharedReady=false;let userReady=false;let userLive=false;
   // Modalità senza rete: ultima copia dei dati salvata sul dispositivo, mostrata subito e poi sostituita dai dati live
@@ -1170,7 +1238,9 @@ function listenRaceData(raceId){
     if(!sharedReady||!userReady)return;
     currentEntryList=sharedData.entryList||{};window._rtElSig=Date.now();
     window._rtMedia=sharedData.media||{}; // 22/11/2026: contatori ClipSorter (mediaChip)
-    window._rtParts=sharedData.participants||{}; // 27/11/2026: elenco ufficiale partecipanti per categoria (server)
+    window._rtParts=sharedData.participants||{};
+    window._rtCatMap=sharedData.catMap||{}; // 28/11/2026: abbinamenti di categoria verificati dal server coi numeri // 27/11/2026: elenco ufficiale partecipanti per categoria (server)
+    window._rtLiveMatch=sharedData.liveMatch||null;window._rtLiveRuns=sharedData.liveRuns||{}; // 27/11/2026 (revisione): abbinamento turni deciso dal server
     currentSchedule=sharedData.schedule||{};
     currentDays=sharedData.days||Object.keys(currentSchedule);
     if(!Array.isArray(currentDays))currentDays=typeof currentDays==='object'?Object.values(currentDays):[];
@@ -1209,8 +1279,8 @@ function listenRaceData(raceId){
        if(_e&&_e.group&&!(Array.isArray(p.heats)&&p.heats.length)&&String(_e.group).toUpperCase()!==String(p.group||'').toUpperCase())p.group=String(_e.group).toUpperCase();}
       if(!p.heats)p.heats=[];
       if(!Array.isArray(p.heats))p.heats=typeof p.heats==='object'?Object.values(p.heats):[];
-      // 17/11/2026: manche ufficiali dall'entry list (il server le scrive per tutti, es. WSK) unite a quelle del pilota
-      {const _e=currentEntryList&&currentEntryList[p.num];const _h=_e&&_e.heats?(Array.isArray(_e.heats)?_e.heats:Object.values(_e.heats)):[];if(_h.length){const _u=new Set(p.heats.map(h=>String(h).trim().toUpperCase()));_h.forEach(h=>_u.add(String(h).trim().toUpperCase()));if(_u.size!==p.heats.length)p.heats=[..._u];}}
+      // 28/11/2026 (Fable): le manche ufficiali NON si copiano piu' dentro il pilota (prima si sommavano a quelle salvate, non si
+      // toglievano mai e finivano riscritte nel database al primo salvataggio). Si leggono al momento con pHeats(p).
       if(!p.inFinal)p.inFinal=false;
       // Normalize highlight to array
       if(p.highlight&&typeof p.highlight==='string')p.highlight=[p.highlight];
@@ -1231,12 +1301,23 @@ function listenRaceData(raceId){
     if(window._rtDeferRender){window._rtRenderDirty=true;}else renderAll();
   }
 
-  const unsub1=onValue(sharedRef,snap=>{
-    sharedData=snap.val()||{};window._rtLiveSeen=true;saveSnap();rtSetBase(sharedData,null);
-    dlog('Dati gara condivisi: entryList='+Object.keys(sharedData.entryList||{}).length+', days='+(sharedData.days||[]).length,'ok');
-    sharedReady=true;
-    mergeAndRender();
-  },err=>{setSyncStatus('err');dlog('shared data: '+err.message,'err');});
+  /* 27/11/2026 (revisione): un ascolto per ogni dato condiviso usato dall'app, invece dell'intero nodo della gara. Prima ogni
+     modifica di QUALSIASI utente (pilota, nota, stato), della chat AI o dei contatori del materiale ridisegnava tutta l'app su
+     tutti i telefoni e riscriveva la copia offline (con dentro i dati di tutti gli utenti). Stessi dati, meno lavoro. */
+  const SHARED_LISTEN=['entryList','schedule','days','finals','trackSections','riskCut','schedDelay','apexAuto','partito','media','participants','breaksSrc','breaks','resultStatus','liveMatch','liveRuns'];
+  const _shGot=new Set(),_shRefs=[];let _shFresh={};
+  SHARED_LISTEN.forEach(k=>{const r=ref(db,'races/'+raceId+'/'+k);_shRefs.push(r);
+    onValue(r,snap=>{
+      const v=snap.val();
+      if(!_shGot.has(k)){_shGot.add(k);if(v!==null&&v!==undefined)_shFresh[k]=v;if(_shGot.size<SHARED_LISTEN.length)return;sharedData=_shFresh;_shFresh=null;}
+      // 27/11/2026 (revisione-2): un dato che cambia di nuovo prima che arrivino tutti gli altri va nella copia in costruzione
+      // (prima finiva nella copia vecchia, poi sostituita: si vedeva il valore precedente fino alla modifica successiva)
+      else{const t=_shFresh||sharedData;if(v===null||v===undefined)delete t[k];else t[k]=v;if(_shFresh)return;}
+      window._rtLiveSeen=true;saveSnap();rtSetBase(sharedData,null);
+      if(k==='entryList'||!sharedReady)dlog('Dati gara condivisi: entryList='+Object.keys(sharedData.entryList||{}).length+', days='+(sharedData.days||[]).length,'ok');
+      sharedReady=true;
+      mergeAndRender();
+    },err=>{setSyncStatus('err');dlog('shared data '+k+': '+err.message,'err');});});
 
   const unsub2=onValue(userRef,snap=>{
     userData=snap.val()||{};saveSnap();rtSetBase(null,userData);userLive=true;_rtUserLiveKey='';
@@ -1255,7 +1336,7 @@ function listenRaceData(raceId){
     log.sort((x,y)=>(y.ts||0)-(x.ts||0)||String(y.hm).localeCompare(String(x.hm)));
     localStorage.setItem(alertKey(raceId),JSON.stringify(log.slice(0,300)));renderAlertLog();
   }catch(e){}});
-  raceDataUnsub=()=>{off(sharedRef);off(userRef);off(alertsRef);};
+  raceDataUnsub=()=>{_shRefs.forEach(r=>off(r));off(userRef);off(alertsRef);};
 }
 
 function switchRace(raceId){
@@ -1317,6 +1398,9 @@ function rtDiff(path,base,local,u){
 }
 function rtWrite(u,what){
   const n=Object.keys(u).length;
+  /* 27/11/2026 (revisione): l'amministratore che GUARDA l'app di un altro utente e' in sola lettura: prima ogni tocco
+     (stato, nota, evidenziazione) finiva nei dati dell'altro utente. */
+  if(n&&window._rtViewAs){dlog('Sola lettura (stai guardando '+window._rtViewAs+'): niente salvataggi','warn');try{showToast&&showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}catch(e){}return Promise.resolve();}
   if(!n){dlog('Salvataggio '+(what||'')+': nessuna modifica','info');return Promise.resolve();}
   setSyncStatus('saving');dlog('Salvataggio '+(what||'')+': '+n+' campi','info');
   return update(ref(db),u).then(()=>setSyncStatus('ok')).catch(e=>{setSyncStatus('err');console.error(e);dlog('salvataggio: '+e.message,'err');});
@@ -1350,13 +1434,72 @@ function saveSharedField(field,value){
 
 // ── HELPERS ──
 function cycleStatus(cur){const i=STATUS_CYCLE.indexOf(cur);return STATUS_CYCLE[(i+1)%STATUS_CYCLE.length];}
+/* 29/11/2026 (Andrea): COLORI DELLE CATEGORIE PER ORGANIZZATORE, assegnati una volta e tenuti sempre.
+   Nessuna categoria scritta nel codice. catalogo/<ORGANIZZATORE>/colori/<CATEGORIA> = numero del colore: lo scrive il server
+   la prima volta che la categoria compare in una gara di quell'organizzatore (primo colore libero, nell'ordine dei numeri di
+   gara) e non cambia piu'. Finche' il catalogo non c'e' (o per le gare senza organizzatore) l'app calcola lo stesso risultato
+   da sola, con la stessa regola del server (monitor/colori.js: la prova tools/test_colori.js le confronta).
+   CAT_PAL = solo nomi di classi di colore (i nomi sono storici); l'ordine fa si' che una gara WSK tenga i colori di sempre. */
+const CAT_PAL=['cat-kz2','cat-ok','cat-okj','cat-u10','cat-gr3','cat-nj','cat-okn','cat-dyn0','cat-dyn1','cat-dyn2','cat-dyn3','cat-dyn4','cat-dyn5','cat-dyn6','cat-dyn7'];
+const _catK=c=>String(c==null?'':c).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Z0-9]/g,'');
+function catColoriCategorie(entryList){
+  const m=new Map();
+  Object.entries(entryList||{}).forEach(x=>{const e=x[1],k=e&&typeof e==='object'?_catK(e.cat):'';if(!k)return;
+    const v=parseInt(x[0]),val=isNaN(v)?Infinity:v;if(!m.has(k)||val<m.get(k))m.set(k,val);});
+  return[...m.entries()].sort((a,b)=>a[1]!==b[1]?(a[1]<b[1]?-1:1):(a[0]<b[0]?-1:a[0]>b[0]?1:0)).map(x=>x[0]);
+}
+function catColoriAssegna(catalogo,cats,n){
+  n=Number.isInteger(n)&&n>0?n:1;
+  const colori={},aggiunti=[],rotti=[],conta=new Array(n).fill(0),ok=v=>Number.isInteger(v)&&v>=0&&v<n;
+  Object.entries(catalogo&&typeof catalogo==='object'?catalogo:{}).forEach(x=>{if(ok(x[1])){colori[x[0]]=x[1];conta[x[1]]++;}else rotti.push(x[0]);});
+  [...new Set(cats||[])].forEach(k=>{if(!k||colori[k]!==undefined)return;
+    let i=conta.indexOf(0);if(i<0)i=conta.indexOf(Math.min.apply(null,conta));
+    colori[k]=i;conta[i]++;aggiunti.push(k);});
+  return{colori,aggiunti,rotti};
+}
+var _catColOrg=null,_catColCat=null,_catColVer=0,_catColOff=null;   // catalogo dell'organizzatore della gara aperta
+var _catColRaw;
+function _catColAscolta(){
+  let raw;try{raw=((typeof races!=='undefined'&&races&&races[activeRaceId])||{}).org;}catch(e){}
+  if(raw===_catColRaw&&_catColOrg!==null)return;                    // chiamata a ogni riga disegnata: deve costare niente
+  _catColRaw=raw;const org=_catK(raw);
+  if(org===_catColOrg)return;
+  try{if(_catColOff)_catColOff();}catch(e){}
+  _catColOrg=org;_catColCat=null;_catColVer++;_catColOff=null;try{window._rtCatNomiOrg=null;}catch(e){}
+  if(!org)return;
+  try{const r=ref(db,['catalogo/',org].join(''));
+    onValue(r,s=>{const t=s.val(),v=(t&&typeof t==='object'&&t.colori)||null,nm=(t&&typeof t==='object'&&t.nomi&&typeof t.nomi==='object')?t.nomi:null;let cambia=false;
+      if(JSON.stringify(nm)!==JSON.stringify(window._rtCatNomiOrg||null)){window._rtCatNomiOrg=nm;cambia=true;}   // nomi ricordati per l'organizzatore (li usa canonCat)
+      if(JSON.stringify(v)!==JSON.stringify(_catColCat)){
+        const prima=JSON.stringify([..._catMappa().entries()]);_catColCat=v;_catColVer++;
+        if(JSON.stringify([..._catMappa().entries()])!==prima)cambia=true;}                                    // si ridisegna solo se qualcosa cambia davvero
+      if(cambia){try{renderAll();}catch(e){}}});
+    _catColOff=()=>{try{off(r);}catch(e){}};}catch(e){}
+}
+var _catMapEl=null,_catMapSig=null,_catMapVer=-1,_catMapM=new Map();
+function _catMappa(){
+  const el=typeof currentEntryList==='undefined'?null:currentEntryList,sig=typeof window==='undefined'?null:window._rtElSig;
+  if(el===_catMapEl&&sig===_catMapSig&&_catMapVer===_catColVer)return _catMapM;
+  _catMapEl=el;_catMapSig=sig;_catMapVer=_catColVer;_catMapM=new Map();
+  try{const r=catColoriAssegna(_catColCat,catColoriCategorie(el),CAT_PAL.length);Object.keys(r.colori).forEach(k=>_catMapM.set(k,r.colori[k]));}catch(e){}
+  return _catMapM;
+}
+var _catClsMemo=new Map(),_catClsM=null,_catClsCM;
 function catClass(cat){
-  if(cat==='KZ2')return'cat-kz2';if(cat==='OK')return'cat-ok';if(cat==='OKJ')return'cat-okj';
-  if(cat==='MINI GR3')return'cat-gr3';if(cat==='MINI U10')return'cat-u10';if(cat==='OK-NJ')return'cat-nj';if(cat==='OKN')return'cat-okn';
-  /* 15/11/2026 (Andrea): le categorie cambiano da gara a gara: quelle non note prendono un colore stabile ricavato dal nome */
-  const k=String(cat||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(!k)return'';
+  try{_catColAscolta();}catch(e){}
+  const m=_catMappa();
+  const cm=typeof window==='undefined'?null:window._rtCatMap;
+  if(m!==_catClsM||cm!==_catClsCM){_catClsM=m;_catClsCM=cm;_catClsMemo=new Map();}   // colori o nomi riconosciuti cambiati: si ricalcola
+  const c0=_catClsMemo.get(cat);if(c0!==undefined)return c0;
+  const c1=_catClassCalc(cat,m);_catClsMemo.set(cat,c1);return c1;
+}
+function _catClassCalc(cat,m){
+  const k=_catK(cat);if(!k)return'';
+  if(m.has(k))return CAT_PAL[m.get(k)%CAT_PAL.length];
+  try{const k2=_catK(canonCat(cat));if(k2&&m.has(k2))return CAT_PAL[m.get(k2)%CAT_PAL.length];}catch(e){}   // nome scritto in un altro modo (live, programma)
+  /* categoria che non e' in questa gara ne' nel catalogo: colore stabile ricavato dal nome */
   let hsh=0;for(let i=0;i<k.length;i++)hsh=(hsh*31+k.charCodeAt(i))>>>0;
-  return'cat-dyn'+(hsh%8);
+  return CAT_PAL[hsh%CAT_PAL.length];
 }
 // Normalizza i nomi categoria scritti in modi diversi dagli organizzatori
 function normCat(c){
@@ -1371,7 +1514,16 @@ function lookupByNum(num){return currentEntryList[num.toString()]||null;}
 // ── GROUP HELPERS ──
 // Normalizza qualsiasi valore gruppo in una singola lettera maiuscola ('A'-'E')
 // oppure '' se il valore non è valido.
+/* 28/11/2026 (Fable): niente elenco fisso di gruppi. Vale qualsiasi sigla di UNA lettera (A-Z): con gruppi F, G, H (o altri
+   campionati) il pilota restava senza gruppo e il turno a gruppi restava vuoto fino alla pubblicazione delle manche.
+   VALID_GROUPS resta solo come elenco di ripiego per il menu della scheda pilota quando la gara non ha ancora gruppi. */
 const VALID_GROUPS=['A','B','C','D','E'];
+function raceGroups(){
+  const s=new Set();
+  try{Object.values(currentEntryList||{}).forEach(e=>{const g=e&&String(e.group||'').trim().toUpperCase();if(/^[A-Z]$/.test(g))s.add(g);});}catch(_){}
+  try{Object.values(currentSchedule||{}).forEach(d=>{(Array.isArray(d)?d:Object.values(d||{})).forEach(x=>{if(!x||x.type!=='group')return;(Array.isArray(x.filter)?x.filter:Object.values(x.filter||{})).forEach(g=>{g=String(g).trim().toUpperCase();if(/^[A-Z]$/.test(g))s.add(g);});});});}catch(_){}
+  return s.size?[...s].sort():VALID_GROUPS.slice();
+}
 /* 28/11/2026: manche coerenti col gruppo ufficiale. Se il server ha scritto manche di gruppi non suoi (MINI GR3: 5 manche
    invece di 3) si tengono solo quelle che contengono la lettera del gruppo; senza gruppo noto o senza lettere = invariate. */
 function heatsForGroup(heats,group){let h=heats||[];if(!Array.isArray(h))h=typeof h==='object'?Object.values(h):[];
@@ -1379,14 +1531,23 @@ function heatsForGroup(heats,group){let h=heats||[];if(!Array.isArray(h))h=typeo
   const ok=h.filter(x=>String(x).toUpperCase().split('-').map(y=>y.trim()).includes(g));
   return ok.length?ok:h;}
 window.heatsForGroup=heatsForGroup;
+/* Manche del pilota: quelle UFFICIALI dell'entry list se ci sono (il server le aggiorna e le toglie), altrimenti quelle salvate
+   a mano sul pilota. Nessuna copia in memoria: niente dati vecchi, niente scritture di ritorno. */
+function pHeats(p){
+  const e=p&&currentEntryList&&currentEntryList[p.num];
+  let h=e&&e.heats?(Array.isArray(e.heats)?e.heats:Object.values(e.heats)):[];
+  if(!h.length){h=p&&p.heats?(Array.isArray(p.heats)?p.heats:Object.values(p.heats)):[];}
+  return h.map(x=>String(x).trim().toUpperCase());
+}
+window.pHeats=pHeats;
 function normalizeGroup(v){
   if(!v&&v!==0)return'';
   const s=String(v).trim().toUpperCase();
-  return VALID_GROUPS.includes(s)?s:'';
+  return /^[A-Z]$/.test(s)?s:'';
 }
 // Restituisce true se il pilota appartiene a uno dei gruppi nell'array filterArr
 // filterArr è sempre un array di lettere, es. ['A','B']
-function canonCat(c){
+function _canonCatNomi(c){
   // Normalizza le diciture categoria tra competizioni (WSK/ACI/ecc.)
   // es. "MINI U10"=="MINI GR3 U10"=="MINI GR.3 U10"; "OK"=="OK-N"; "OKJ"=="OK-N JUNIOR"
   var s=String(c||'').toUpperCase().replace(/[.\-_]/g,'').replace(/\s+/g,'');
@@ -1400,6 +1561,47 @@ function canonCat(c){
   if(s==='OKNJ'||s==='OKNJUNIOR'||s==='OKNJR')return 'OKNJ';
   return s;
 }
+/* 28/11/2026 (Fable): CATEGORIE DALL'ENTRY LIST, MAI FUSE PER SOMIGLIANZA.
+   Le categorie della gara sono quelle scritte nell'entry list. Un altro nome (programma, live, pilota salvato) si abbina cosi':
+   1) stesso nome, ignorando solo spazi, trattini, punti e maiuscole;
+   2) abbinamento verificato dal server con i NUMERI dei piloti (races/<gara>/catMap);
+   3) regole dei nomi di prima (_canonCatNomi), ma SOLO se portano a UNA categoria dell'entry list. Se due categorie diverse
+      dell'entry list finirebbero insieme (es. "MINI 60" e "MINI ROK"), la regola non si usa: nessuna fusione, avviso nel registro.
+   Senza entry list (gara vuota) vale il nome ripulito. */
+function _catN(c){return String(c==null?'':c).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]/g,'');}
+var _catIxSig=null,_catIx={perN:{},perVecchia:{}},_catAvvisi={};
+function _catIndex(){
+  var el=currentEntryList||{},sig=[Object.keys(el).length,window._rtElSig||''].join('|');
+  if(_catIxSig===sig)return _catIx;
+  var perN={},perVecchia={};
+  Object.keys(el).forEach(function(k){var e=el[k];if(!e||!e.cat)return;var n=_catN(e.cat);if(perN[n])return;perN[n]=String(e.cat);var v=_canonCatNomi(e.cat);(perVecchia[v]=perVecchia[v]||[]).push(n);});
+  _catIxSig=sig;_catIx={perN:perN,perVecchia:perVecchia};_catAvvisi={};
+  return _catIx;
+}
+/* 28/11/2026 (Fable, notte): canonCat viene chiamata centinaia di migliaia di volte a ogni ridisegno (pilota x turno). La versione
+   dall'entry list rifaceva ogni volta i conti (elenco delle chiavi dell'entry list, accenti): Programma con 418 piloti da 0,17 s
+   a 1,0 s. Ora il risultato si ricorda per ogni nome finche' entry list e catMap non cambiano: stessa risposta, senza rifare i conti. */
+var _catMemo=new Map(),_catMemoEl=null,_catMemoSig=null,_catMemoMap=null,_catMemoOrg=null;
+function canonCat(c){
+  var el=currentEntryList,sig=window._rtElSig,mp=window._rtCatMap,no=window._rtCatNomiOrg;
+  if(el!==_catMemoEl||sig!==_catMemoSig||mp!==_catMemoMap||no!==_catMemoOrg){_catMemo=new Map();_catMemoEl=el;_catMemoSig=sig;_catMemoMap=mp;_catMemoOrg=no;}
+  var k=c==null?'':c,r=_catMemo.get(k);
+  if(r===undefined){r=_canonCatEl(c);_catMemo.set(k,r);}
+  return r;
+}
+function _canonCatEl(c){
+  var n=_catN(c);if(!n)return '';
+  var ix=_catIndex();
+  if(ix.perN[n])return n;
+  var m=(window._rtCatMap||{})[n];if(m&&ix.perN[_catN(m)])return _catN(m);
+  var cand=ix.perVecchia[_canonCatNomi(c)]||[];
+  if(cand.length===1)return cand[0];
+  /* 29/11/2026 (Fable): nome riconosciuto in un'altra gara dello stesso organizzatore (catalogo/<ORG>/nomi). Suggerimento debole:
+     si guarda solo qui, dopo l'entry list, gli abbinamenti verificati in questa gara e le regole di prima. */
+  var o=(window._rtCatNomiOrg||{})[n];if(typeof o==='string'&&_catN(o)!==n&&ix.perN[_catN(o)])return _catN(o);
+  if(cand.length>1&&!_catAvvisi[n]){_catAvvisi[n]=1;try{dlog(['Categoria "',String(c),'" non abbinata: somiglia a piu\' categorie dell\'entry list (',cand.map(function(k){return ix.perN[k];}).join(', '),'). Nessuna fusione.'].join(''),'warn');}catch(e){}}
+  return n;
+}
 window.canonCat=canonCat;
 /* manche gia' pubblicata da WSK per la categoria = almeno un pilota dell'entry list ce l'ha nei suoi heats */
 let _hpCache={k:'',m:null};
@@ -1412,10 +1614,11 @@ function pilotInGroup(pilot,filterArr){
   // 28/11/2026 (Andrea, MINI GR3 R3: tutti i piloti in tutti i turni a gruppi): le manche note (heats) valgono solo se
   // sono coerenti col gruppo ufficiale, cioe' ogni manche contiene la lettera del gruppo. Se no (dati sporchi dal server) vale il gruppo.
   const _eg=currentEntryList&&currentEntryList[pilot.num];const _g0=normalizeGroup((_eg&&_eg.group)||pilot.group);
-  const _hOk=!_g0||!Array.isArray(pilot.heats)||pilot.heats.every(h=>String(h).toUpperCase().split('-').map(x=>x.trim()).includes(_g0));
-  if(_hOk&&pilot.heats&&Array.isArray(pilot.heats)&&pilot.heats.length){
+  const _ph=pHeats(pilot);
+  const _hOk=!_g0||_ph.every(h=>h.split('-').map(x=>x.trim()).includes(_g0));
+  if(_hOk&&_ph.length){
     const slotKey=filterArr.map(x=>String(x).trim().toUpperCase()).sort().join('-');
-    if(pilot.heats.some(h=>{
+    if(_ph.some(h=>{
       const hKey=String(h).trim().toUpperCase().split('-').map(x=>x.trim()).sort().join('-');
       return hKey===slotKey;
     }))return true;
@@ -1433,24 +1636,35 @@ function pilotInGroup(pilot,filterArr){
 
 // Indica se il pilota ha dati gruppo validi (heats[] nuovo o group legacy)
 function pilotHasGroupData(pilot){
-  if(pilot.heats&&Array.isArray(pilot.heats)&&pilot.heats.length)return true;
+  if(pHeats(pilot).length)return true;
   const _e=currentEntryList&&currentEntryList[pilot.num];
   return!!normalizeGroup((_e&&_e.group)||pilot.group);
 }
 
+/* 29/11/2026 (Fable, notte): UNA SOLA REGOLA "questo pilota corre in questo turno?". Prima erano due copie: il Programma
+   (pilotsForSlot) e la ricerca nel Programma (_progSlotMatch). La copia della ricerca confrontava i nomi di categoria lettera per
+   lettera (categoria scritta in due modi = "Nessun turno oggi" a un pilota che i turni li aveva) e non guardava l'elenco ufficiale
+   dei partecipanti. Il Programma da' lo stesso risultato di prima; in piu' un turno a gruppi col filtro in forma rotta (testo al
+   posto della lista) non fa piu' saltare il disegno. */
+function pilotInSlot(p,slot){
+  if(!p||!slot||p.eliminated)return false;
+  if(canonCat(p.cat)!==canonCat(slot.cat))return false;
+  // 27/11/2026 (revisione): fuori dall'elenco ufficiale = non in gara anche nei turni All/pari-dispari/lista (prima solo serie)
+  if(notInRace(p))return false;
+  if(slot.type==='all')return true;
+  if(slot.type==='parity')return p.parity===slot.filter;
+  if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
+  if(slot.type==='group'){const f=Array.isArray(slot.filter)?slot.filter:(slot.filter==null||typeof slot.filter==='object'?[]:[slot.filter]);return f.length?pilotInGroup(p,f):false;}
+  if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
+  if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
+  return false;
+}
 function pilotsForSlot(slot){
   let _pf=false;try{_pf=progFilterOn();}catch(e){}
   return pilots.filter(p=>{
     if(p.eliminated)return false;
     if(_pf&&!myPilotMatches(p,progSearchMode,progSearchTeam,progSearchCat))return false;
-    if(canonCat(p.cat)!==canonCat(slot.cat))return false;
-    if(slot.type==='all')return true;
-    if(slot.type==='parity')return p.parity===slot.filter;
-    if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
-    if(slot.type==='group')return pilotInGroup(p,slot.filter);
-    if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
-    if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
-    return false;
+    return pilotInSlot(p,slot);
   });
 }
 // Pilots of a category that are missing the required assignment for a slot type
@@ -1458,7 +1672,13 @@ function pilotsForSlot(slot){
    piloti in almeno due serie diverse, l'assegnazione e' completa: chi non ha serie non e' "in attesa", e' NON IN PISTA. */
 function serieComplete(cat){try{const c=canonCat(cat),set=new Set();Object.values(currentEntryList||{}).forEach(e=>{if(e&&canonCat(e.cat)===c&&String(e.serie||'').trim())set.add(String(e.serie).trim());});return set.size>=2;}catch(_){return false;}}
 // 27/11/2026: fuori dall'elenco ufficiale dei partecipanti della sua categoria = NON IN GARA (vale per serie, gruppi, prefinali)
-function notInRace(p){try{const P=window._rtParts||{},c=canonCat(p.cat);const k=Object.keys(P).find(x=>canonCat(x)===c);const L=k&&P[k]&&P[k].nums;return !!(L&&L.length>=3&&L.map(String).indexOf(String(p.num))<0);}catch(_){return false;}}
+/* 28/11/2026 (Fable, notte): stesso risultato di prima, ma l'elenco dei partecipanti di ogni categoria si prepara una volta sola
+   (prima: per ogni pilota di ogni turno si rifaceva la ricerca della categoria e la copia dell'elenco). */
+var _nirP=null,_nirSig=null,_nirEl=null,_nirSets={};
+function notInRace(p){try{const P=window._rtParts||{};
+  if(P!==_nirP||window._rtElSig!==_nirSig||currentEntryList!==_nirEl){_nirP=P;_nirSig=window._rtElSig;_nirEl=currentEntryList;_nirSets={};
+    Object.keys(P).forEach(k=>{const L=P[k]&&P[k].nums,c=canonCat(k);if(L&&L.length>=3&&!_nirSets[c])_nirSets[c]=new Set(L.map(String));});}
+  const S=_nirSets[canonCat(p.cat)];return !!(S&&!S.has(String(p.num)));}catch(_){return false;}}
 function serieAbsent(p){return notInRace(p)||(!pSerie(p)&&serieComplete(p.cat));}
 function pilotsAbsentSerie(slot){return pilots.filter(p=>!p.eliminated&&canonCat(p.cat)===canonCat(slot.cat)&&(notInRace(p)||(slot.type==='serie'&&serieAbsent(p))));}
 function pilotsAwaitingData(slot){
@@ -1468,7 +1688,7 @@ function pilotsAwaitingData(slot){
     if(notInRace(p))return false;
     if(slot.type==='serie'&&!pSerie(p))return !serieComplete(p.cat);
     if(slot.type==='group'&&!pilotHasGroupData(p))return true;
-    if(slot.type==='prefinal'&&!String(p.prefinal||'').trim())return true;
+    if(slot.type==='prefinal'&&!String(pfOf(p)||'').trim())return true;
     return false;
   });
 }
@@ -1483,12 +1703,38 @@ function slotFilterLabel(slot){
     return n.length>1&&n[n.length-1]-n[0]===n.length-1?'N° '+n[0]+'–'+n[n.length-1]:(n.length<=3?'N° '+n.join(', '):n.length+' NUMERI');}
   return'ALL';
 }
+/* 29/11/2026 (Andrea: "uniamo pista e il tasto per segnare i punti pista in un tasto solo"; scelta: il tocco apre la pista,
+   colore automatico dai punti). Dove c'e' la mappa del circuito il tasto PISTA apre la piantina e mostra il conteggio:
+   rosso nessun punto segnato, arancione alcuni, verde tutti. Lo stato PISTA salvato segue i punti (pistaSync) cosi' conteggi
+   e filtri restano giusti; chi non ha punti segnati tiene lo stato che aveva. Senza mappa PISTA resta com'era. */
+function pistaMerged(num){try{return !!(venueMap()&&spotPilotOf(num));}catch(e){return false;}}
+/* 29/11/2026 10:40 (Andrea: "Weiland ne ha zero e appare verde, non va bene"): se l'operatore ha dei punti, il colore viene SOLO
+   dai punti (zero = rosso), mai dallo stato messo a mano prima. Solo chi non ha nessun punto definito tiene lo stato che aveva. */
+function pistaState(num){const c=spotCount(num),f=c[0],t=c[1];return{f,t,st:t>0?(f>0?(f===t?'green':'orange'):'red'):(((statuses[num]||{}).PISTA)||'red')};}
+function pistaBtn(num,base,readonly){const x=pistaState(num);
+  return'<button class="task-btn pista-pill '+x.st+'" data-pista="'+String(num).replace(/"/g,'')+'" '+((base||readonly)?'style="'+(base||'')+(readonly?'cursor:default;pointer-events:none':'')+'" ':'')
+    +'aria-label="Pista: punti di scatto"'+(readonly?'':' onclick="event.stopPropagation();openSpots('+rtJsArg(num)+')"')+'>PISTA'+(x.t?' <span class="pp-n">'+x.f+'/'+x.t+'</span>':'')+'</button>';}
+function pistaPillsRefresh(num){const sel=num!=null?'.pista-pill[data-pista="'+String(num).replace(/"/g,'')+'"]':'.pista-pill[data-pista]';
+  document.querySelectorAll(sel).forEach(b=>{const x=pistaState(b.getAttribute('data-pista'));
+    b.classList.remove('green','orange','red');b.classList.add(x.st);let sp=b.querySelector('.pp-n');
+    if(x.t){if(!sp){b.appendChild(document.createTextNode(' '));sp=document.createElement('span');sp.className='pp-n';b.appendChild(sp);}sp.textContent=x.f+'/'+x.t;}else if(sp)sp.remove();});}
+function pistaSync(){let ch=false;const ids=spotIds(),t=ids.length,cur=_spNum!=null?String(_spNum):'';
+  if(!t)return; // nessun punto definito: gli stati messi a mano non si toccano
+  // tutti i piloti (miei e dei team seguiti con uno stato o dei punti): lo stato salvato deve dire quello che il tasto mostra
+  const nums=new Set(Object.keys(spotDone||{}));if(cur)nums.add(cur);
+  try{pilots.forEach(p=>nums.add(String(p.num)));Object.keys(statuses||{}).forEach(n=>{if((statuses[n]||{}).PISTA)nums.add(String(n));});}catch(_){}
+  nums.forEach(n=>{const d=(spotDone||{})[n]||{},f=ids.filter(i=>d[i]).length;
+    if(!spotPilotOf(n))return;
+    const st=f>0?(f===t?'green':'orange'):'red';
+    if(!statuses[n])statuses[n]={};if(statuses[n].PISTA!==st){statuses[n].PISTA=st;ch=true;}});
+  if(ch)pillSave('statuses',statuses);}
 function taskBtn(num,task,small,readonly){
   const s=statuses[num]?.[task]||'red';
   const base=small?'padding:4px 8px;font-size:10px;':'';
+  if(task==='PISTA'&&pistaMerged(num))return pistaBtn(num,base,readonly);
   if(readonly)return'<button class="task-btn '+s+'" style="'+base+'cursor:default;pointer-events:none">'+task+'</button>';
   const sz=base?'style="'+base+'"':'';
-  return'<button class="task-btn '+s+'" '+sz+' onclick="toggleTask(\''+num+'\',\''+task+'\')">'+task+'</button>';
+  return'<button class="task-btn '+s+'" '+sz+' onclick="toggleTask('+rtJsArg(num)+','+rtJsArg(task)+')">'+task+'</button>';
 }
 
 // ── TOGGLE ──
@@ -1498,7 +1744,8 @@ function toggleTask(num,task){
   pillSave('statuses',statuses);
   if(activeTab==='livetiming'){ // nel Live cambia solo il colore della pillola: niente ridisegno della pagina
     const st=statuses[num][task];
-    document.querySelectorAll('button.task-btn').forEach(b=>{if(b.getAttribute('onclick')==="toggleTask('"+num+"','"+task+"')")b.className='task-btn '+st;});
+    const k=_pillKey("toggleTask('"+num+"','"+task+"')");
+    document.querySelectorAll('button.task-btn').forEach(b=>{if(_pillKey(b.getAttribute('onclick'))===k)b.className='task-btn '+st;});
     return;
   }
   pillPaint("toggleTask('"+num+"','"+task+"')",statuses[num][task]);
@@ -1507,9 +1754,14 @@ function toggleTask(num,task){
 window.toggleTask=toggleTask;
 /* 19/11/2026 (Andrea): "quando premo una pillola c'e' un attimo di lag". La pillola cambia colore subito (solo il suo DOM);
    il ridisegno della scheda (filtri, conteggi) parte dopo, uno solo anche con piu' tocchi di fila. */
+/* 29/11/2026 (Andrea, prova online: "le pillole non cambiano colore cliccandole"): i pulsanti ora nascono con rtJsArg
+   (virgolette doppie), mentre qui si cercava l'onclick con le virgolette semplici: il colore cambiava solo secondi dopo,
+   al ridisegno. Il confronto non dipende piu' dal tipo di virgolette. */
+function _pillKey(x){return String(x==null?'':x).replace(/&quot;/g,'"').replace(/["']/g,"'");}
 function pillPaint(onclickStr,st){
+  const k=_pillKey(onclickStr);
   document.querySelectorAll('[onclick]').forEach(b=>{
-    if(b.getAttribute('onclick')!==onclickStr)return;
+    if(_pillKey(b.getAttribute('onclick'))!==k)return;
     STATUS_CYCLE.forEach(c=>b.classList.remove(c));b.classList.add(st);
   });
 }
@@ -1559,9 +1811,9 @@ function editPilotNote(num){
   const _nm=p?p.name:String((_e.lastName||'')+' '+(_e.firstName||'')).trim();
   const cur=(notes[num]||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>'
-    +'<div class="modal-title">Nota #'+num+(_nm?' · '+String(_nm).replace(/</g,'&lt;'):'')+'</div>'
+    +'<div class="modal-title">Nota #'+rtEsc(num)+(_nm?' · '+String(_nm).replace(/</g,'&lt;'):'')+'</div>'
     +'<div class="form-group"><textarea class="form-textarea" id="pn-text" style="min-height:120px" placeholder="Commento, appunti, cosa fare...">'+cur+'</textarea></div>'
-    +'<button class="form-submit" onclick="savePilotNote(\''+num+'\')">SALVA</button>'
+    +'<button class="form-submit" onclick="savePilotNote('+rtJsArg(num)+')">SALVA</button>'
     +reelPickerHtml(num)+(function(){const _p=pilots.find(x=>x.num===String(num));return _p?fotoRowHtml(_p,false):'';})()+persToggleHtml(num));
 }
 window.editPilotNote=editPilotNote;
@@ -1599,21 +1851,22 @@ function exportData(){
 }
 window.exportData=exportData;
 
+/* 27/11/2026 (revisione): nessun pulsante usa import/export (codice raggiungibile solo dalla console).
+   Prima l'import sostituiva entry list, programma, giorni e finali CONDIVISI della gara attiva per tutti, cancellando dal
+   database cio' che nel file mancava, senza conferma. Ora importa solo i dati personali (piloti, stati, note) e chiede conferma. */
 function importData(event){
   const file=event.target.files[0];if(!file)return;
+  if(window._rtViewAs){try{showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}catch(_){}event.target.value='';return;}
   const reader=new FileReader();
   reader.onload=e=>{
     try{
       const data=JSON.parse(e.target.result);
-      if(data.pilots)pilots=Array.isArray(data.pilots)?data.pilots:Object.values(data.pilots);
+      const pl=data.pilots?(Array.isArray(data.pilots)?data.pilots:Object.values(data.pilots)).filter(p=>p&&p.num!=null):null;
+      if(!confirm('Importare '+(pl?pl.length+' piloti, ':'')+'stati e note nel tuo profilo di questa gara? '+(pl?'I tuoi piloti attuali vengono SOSTITUITI da quelli del file. ':'')+'I dati della gara (entry list, programma) non vengono toccati.'))return;
+      if(pl){pilots=pl;pl.forEach(p=>{try{_rtNewPilots.add(String(p.num));}catch(_){}});}
       if(data.statuses)statuses=data.statuses;
       if(data.notes)notes=data.notes;
-      if(data.trackSections)trackSections=data.trackSections;
       if(data.trackStatus)trackStatus=data.trackStatus;
-      if(data.entryList)currentEntryList=data.entryList;
-      if(data.schedule)currentSchedule=data.schedule;
-      if(data.days)currentDays=data.days;
-      if(data.finals)currentFinals=data.finals;
       saveAll();alert('Dati importati!');
     }catch(err){alert('File non valido');}
   };
@@ -1750,7 +2003,7 @@ async function runFirebaseTest(){
   // Step 1: REST API test on root
   dlog('Step 1: Test REST API root (shallow)...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/.json?shallow=true');
+    const r=await fetch(RT_DB_URL+'/.json?shallow=true');
     if(r.ok){const d=await r.json();dlog('REST root OK — chiavi: '+Object.keys(d||{}).join(', '),'ok');}
     else{dlog('REST root HTTP '+r.status,'err');}
   }catch(e){dlog('REST root: '+e.message,'err');}
@@ -1758,7 +2011,7 @@ async function runFirebaseTest(){
   // Step 2: REST on /tracker (old path)
   dlog('Step 2: Test REST /tracker...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/tracker.json?shallow=true');
+    const r=await fetch(RT_DB_URL+'/tracker.json?shallow=true');
     if(r.ok){const d=await r.json();dlog(d?'/tracker esiste — chiavi: '+Object.keys(d).join(', '):'/tracker è vuoto/null','ok');}
     else{dlog('/tracker HTTP '+r.status,'err');}
   }catch(e){dlog('/tracker: '+e.message,'err');}
@@ -1766,7 +2019,7 @@ async function runFirebaseTest(){
   // Step 3: REST on /races_index
   dlog('Step 3: Test REST /races_index...','info');
   try{
-    const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/races_index.json');
+    const r=await fetch(RT_DB_URL+'/races_index.json');
     if(r.ok){const d=await r.json();dlog(d?'/races_index esiste — '+Object.keys(d).length+' gare':'/races_index vuoto — nessuna gara creata','ok');}
     else{dlog('/races_index HTTP '+r.status,'err');}
   }catch(e){dlog('/races_index: '+e.message,'err');}
@@ -1775,7 +2028,7 @@ async function runFirebaseTest(){
   if(activeRaceId){
     dlog('Step 4: Test REST /races/'+activeRaceId+'...','info');
     try{
-      const r=await fetch('https://karting-tools-default-rtdb.firebaseio.com/races/'+activeRaceId+'.json?shallow=true');
+      const r=await fetch(RT_DB_URL+'/races/'+activeRaceId+'.json?shallow=true');
       if(r.ok){const d=await r.json();dlog(d?'Gara attiva OK — chiavi: '+Object.keys(d).join(', '):'Gara attiva vuota','ok');}
       else{dlog('Gara attiva HTTP '+r.status,'err');}
     }catch(e){dlog('Gara attiva: '+e.message,'err');}
@@ -1846,7 +2099,8 @@ function circuitMapHtml(r,active,size){
 }
 function renderGare(){
   const el=document.getElementById('gare-content');
-  const raceIds=Object.keys(races).filter(id=>!isDemoRace(id)||canSeeDemo());
+  const adm=rtCanDeleteRace();
+  const raceIds=Object.keys(races).filter(id=>(!isDemoRace(id)||canSeeDemo())&&(adm||!(races[id]||{}).hidden));
   let html='<div style="margin-bottom:16px">'
     +'<button class="mgmt-btn" onclick="openCalendar()" style="border-color:var(--rt-orange,#ff5a1f);color:var(--rt-orange,#ff5a1f);margin-bottom:8px"><i class="ic ic-calendar"></i> GARE DISPONIBILI</button>'
     +'<button class="mgmt-btn" onclick="openNewRace()" style="border-color:#22c55e;color:#22c55e">+ NUOVA GARA</button></div>';
@@ -1860,7 +2114,8 @@ function renderGare(){
       return da.localeCompare(db2);
     });
 
-    const today=new Date().toISOString().split('T')[0];
+    // 27/11/2026 (revisione): data locale (prima UTC: tra mezzanotte e l'una la gara di oggi non risultava IN CORSO)
+    const today=(()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate());})();
     let closestIdx=-1;let closestDiff=Infinity;
 
     html+='<div style="font-size:10px;color:var(--text4);font-weight:700;letter-spacing:1px;margin-bottom:10px">'+raceIds.length+' GARE</div>';
@@ -1893,16 +2148,17 @@ function renderGare(){
       // Is this race ongoing?
       const isOngoing=startD&&startD<=today&&(endD>=today||!endD);
 
-      html+='<div class="race-card'+(isActive?' active-race':'')+'" id="race-card-'+idx+'" onclick="switchRaceAndRender(\''+id+'\')">'
+      html+='<div class="race-card'+(isActive?' active-race':'')+'" id="race-card-'+idx+'" onclick="switchRaceAndRender('+rtJsArg(id)+')">'
         +'<div style="display:flex;justify-content:space-between;align-items:flex-start">'
-        +'<div style="display:flex;gap:10px;align-items:flex-start;min-width:0">'+circuitMapHtml(r,isActive)+'<div><div class="race-name">'+r.name+(isActive?'<span class="race-badge">ATTIVA</span>':'')+'</div>'
-        +'<div class="race-meta">'+(r.circuit||'')+(dateStr?' · '+dateStr:'')+'</div>'
+        +'<div style="display:flex;gap:10px;align-items:flex-start;min-width:0">'+circuitMapHtml(r,isActive)+'<div><div class="race-name">'+rtEsc(r.name||'')+(isActive?'<span class="race-badge">ATTIVA</span>':'')+'</div>'
+        +'<div class="race-meta">'+rtEsc(r.circuit||'')+(dateStr?' · '+dateStr:'')+'</div>'
         +'<div class="race-meta" style="margin-top:2px">'+pilotCount+' miei piloti · '+entryCount+' in entry list</div></div></div>'
         +(isOngoing?'<span style="font-size:9px;font-weight:800;color:#22c55e;border:1px solid #22c55e;padding:2px 8px;border-radius:4px;white-space:nowrap">IN CORSO</span>':'')
         +'</div>'
         +'<div style="display:flex;gap:6px;margin-top:10px">'
-        +'<button class="io-btn" style="font-size:10px;padding:8px" onclick="event.stopPropagation();openRaceSettings(\''+id+'\')"><i class="ic ic-gear"></i> IMPOSTAZIONI</button>'
-        +(isActive?'':'<button class="io-btn" style="font-size:10px;padding:8px;border-color:#ef4444;color:#ef4444" onclick="event.stopPropagation();deleteRace(\''+id+'\')"><i class="ic ic-close"></i> ELIMINA</button>')
+        +'<button class="io-btn" style="font-size:10px;padding:8px" onclick="event.stopPropagation();openRaceSettings('+rtJsArg(id)+')"><i class="ic ic-gear"></i> IMPOSTAZIONI</button>'
+        +(isActive||!adm?'':r.hidden?'<button class="io-btn" style="font-size:10px;padding:8px;border-color:#22c55e;color:#22c55e" onclick="event.stopPropagation();restoreRace('+rtJsArg(id)+')"><i class="ic ic-check"></i> RIPRISTINA (nascosta)</button>'
+          :'<button class="io-btn" style="font-size:10px;padding:8px;border-color:#ef4444;color:#ef4444" onclick="event.stopPropagation();deleteRace('+rtJsArg(id)+')"><i class="ic ic-close"></i> ELIMINA</button>')
         +'</div></div>';
     });
 
@@ -2011,6 +2267,17 @@ document.addEventListener('visibilitychange',function(){
   if(typeof activeTab!=='undefined'&&activeTab==='livetiming'&&Date.now()-_ltHiddenAt>3000)reloadLiveTiming();
 });
 let _ltTimer=null,_ltPaused=false;
+/* 29/11/2026 (Andrea, prova online: 'la striscia in alto e la riga PROSSIMA mostrano 3 piloti, il pannello 5'): i piloti dei team
+   seguiti (non miei) di un turno o di una finale, con la stessa regola del pannello PROSSIMA. skip = numeri gia' contati come miei. */
+function ltTeamNumsFor(sl,fcat,skip){const out=[],seen=new Set((skip||[]).map(String));
+  try{
+    if(fcat){const fc=canonCat(fcat),fdec=finalDecided(fcat);
+      teams.forEach(t=>teamEntrants(t).forEach(p=>{const e=(currentEntryList||{})[p.num]||{};const ok=fdec?(p.inFinal===true||e.inFinal===true):(!p.eliminated&&!e.eliminated);
+        if(canonCat(p.cat)!==fc||seen.has(String(p.num))||!ok)return;seen.add(String(p.num));out.push({num:p.num,t:followedTeamOf(p.num,e.team)||t});}));}
+    else if(sl)teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));out.push({num:p.num,t:followedTeamOf(p.num,((currentEntryList||{})[p.num]||{}).team)||t});}));
+  }catch(e){}
+  return out;}
+function ltTeamNumsHtml(tm,esc){return (tm||[]).map(x=>'<span style="color:'+teamColor(x.t.key)+'">#'+esc(x.num)+'</span>').join(' ');}
 function renderLtMyNums(){
   const box=document.getElementById('lt-mynums');if(!box)return;
   let slotsArr=[];let currentIdx=0;
@@ -2026,18 +2293,18 @@ function renderLtMyNums(){
      (prima, finiti i turni, restava ferma sull'ultimo turno della mattina) */
   const toM=t=>{const pr=String(t||'').split('.');return parseInt(pr[0])*60+parseInt(pr[1]||0);};
   const nowM=new Date().getHours()*60+new Date().getMinutes()-(scheduleDelay||0);
-  const all=slotsArr.map(sl=>({time:sl.time,label:sl.label||sl.cat||'',ps:pilotsForSlot(sl)}));
+  const all=slotsArr.map(sl=>({time:sl.time,label:sl.label||sl.cat||'',sl:sl,ps:pilotsForSlot(sl)}));
   if(_today===currentDays[currentDays.length-1])[].concat(currentFinals||[]).filter(Boolean).forEach(f=>{
     const ac=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat));const fin=ac.filter(p=>p.inFinal);
-    all.push({time:f.time,label:'FINALE '+(f.cat||''),fc:canonCat(f.cat),ps:fin.length?fin:ac.filter(p=>!p.eliminated)});});
+    all.push({time:f.time,label:'FINALE '+(f.cat||''),fc:canonCat(f.cat),fcat:f.cat,ps:fin.length?fin:ac.filter(p=>!p.eliminated)});});
   all.sort((a,b)=>toM(a.time)-toM(b.time));
   let ni=-1;all.forEach((it,i)=>{if(toM(it.time)<=nowM)ni=i;});
   const _lf=liveFinalCat();if(_lf){const li=all.findIndex(it=>it.fc===_lf);if(li>=0)ni=li;}
   const items=[];
   all.forEach(function(it,i){
     if(i<ni)return;const isNow=i===ni;
-    if(!it.ps.length&&!isNow)return;
-    items.push({time:it.time,label:it.label,nums:it.ps.map(function(p){return p.num;}),now:isNow});
+    const tm=ltTeamNumsFor(it.sl,it.fcat,it.ps.map(function(p){return p.num;}));if(!it.ps.length&&!tm.length&&!isNow)return;
+    items.push({time:it.time,label:it.label,nums:it.ps.map(function(p){return p.num;}),tm:tm,now:isNow});
   });
   if(!items.length){box.style.display='none';box.innerHTML='';if(_ltTimer){clearInterval(_ltTimer);_ltTimer=null;}return;}
   box.style.display='block';
@@ -2046,8 +2313,8 @@ function renderLtMyNums(){
       const nums=it.nums.length?it.nums.map(function(n){return '#'+n;}).join(' '):'—';
       return '<div'+(it.now?' id="lt-mini-now"':'')+' style="flex-shrink:0;display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid '+(it.now?'var(--accent)':'var(--border2)')+';background:'+(it.now?'var(--accent-dim)':'var(--bg2)')+'">'
         +'<b style="color:#fbbf24;font-weight:900;font-size:13px;font-variant-numeric:tabular-nums">'+it.time+'</b>'
-        +(it.label?'<span style="color:var(--text4);font-weight:700;font-size:10px;letter-spacing:.5px">'+it.label+'</span>':'')
-        +'<span style="color:'+(it.now?'var(--accent)':'var(--text)')+';font-weight:800;font-size:13px;font-variant-numeric:tabular-nums">'+nums+'</span>'
+        +(it.label?'<span style="color:var(--text4);font-weight:700;font-size:10px;letter-spacing:.5px">'+rtEsc(it.label)+'</span>':'')
+        +'<span style="color:'+(it.now?'var(--accent)':'var(--text)')+';font-weight:800;font-size:13px;font-variant-numeric:tabular-nums">'+(it.tm.length&&!it.nums.length?'':nums)+(it.tm.length?(it.nums.length?' ':'')+ltTeamNumsHtml(it.tm,rtEsc):'')+'</span>'
         +(it.now?'<span style="color:var(--accent);font-weight:800;font-size:8px;letter-spacing:1px">ORA</span>':'')
         +'</div>';
     }).join('')
@@ -2146,7 +2413,7 @@ function openCalendar(){
   if(calData){renderCalendar();return;}
   // 22/11/2026 (Andrea): calendario automatico. Alle gare di calendar.json si aggiungono quelle trovate dal server sui siti ufficiali
   // (calendarAuto/events: solo gare nuove). Se il nodo non risponde si mostra comunque calendar.json.
-  const auto=new Promise(res=>{const t=setTimeout(()=>res(null),4000);try{_fbDb.ref('calendarAuto').once('value').then(s=>{clearTimeout(t);res(s.val());}).catch(()=>{clearTimeout(t);res(null);});}catch(e){clearTimeout(t);res(null);}});
+  const auto=new Promise(res=>{const t=setTimeout(()=>res(null),4000);try{_fbDb.ref('calendarAuto').once('value').then(s=>{clearTimeout(t);res(_rtNeutroVal(s.val()));}).catch(()=>{clearTimeout(t);res(null);});}catch(e){clearTimeout(t);res(null);}});
   fetch('calendar.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>auto.then(a=>{
     const ids=new Set((d.events||[]).map(e=>e.id));
     const extra=Object.values((a&&a.events)||{}).filter(e=>e&&e.id&&!ids.has(e.id));
@@ -2189,8 +2456,8 @@ function renderCalendar(){
       const added=calAdded(e);
       const cats=(e.cats||[]).join(' · ');
       h.push(`<div class="cal-item"><div class="cal-date">${calFmt(e)}</div>${circuitMapHtml({circuit:[e.circuit,e.city].filter(Boolean).join(' '),name:''},false,36)||'<span style="flex:0 0 36px"></span>'}<div class="cal-main">`);
-      h.push(`<div class="cal-name">${e.name}</div><div class="cal-sub">${[e.circuit,e.city].filter(Boolean).join(' — ')}</div>`);
-      if(cats)h.push(`<div class="cal-cats">${cats}</div>`);
+      h.push(`<div class="cal-name">${rtEsc(e.name)}</div><div class="cal-sub">${rtEsc([e.circuit,e.city].filter(Boolean).join(' — '))}</div>`);
+      if(cats)h.push(`<div class="cal-cats">${rtEsc(cats)}</div>`);
       if(e.status!=='confermato'||e.note)h.push(`<div class="cal-note">${[e.status==='confermato'?'':'Provvisorio',e.note||''].filter(Boolean).join(' · ')}</div>`);
       h.push('</div>');
       h.push(added?'<span class="cal-added">Aggiunta</span>':`<button class="cal-add" onclick="addFromCalendar('${e.id}')">Aggiungi</button>`);
@@ -2211,7 +2478,7 @@ function addFromCalendar(id){
   window._calPendingId=e.id;window._calDraft=null;
   // Bozza entry list preparata dal server dai PDF ufficiali (drafts/<calId>): se c'è, la gara nasce con l'entry list
   try{_fbDb.ref('drafts/'+e.id).once('value').then(s=>{
-    const d=s.val();const n=d&&d.entryList?Object.keys(d.entryList).length:0;
+    const d=_rtNeutroVal(s.val());const n=d&&d.entryList?Object.keys(d.entryList).length:0;
     if(!n||window._calPendingId!==e.id)return;window._calDraft=d;
     const b=document.querySelector('.form-submit');
     if(b){const x=document.createElement('div');x.style.cssText='margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(79,214,156,.12);color:#4fd69c;font-size:13px';
@@ -2245,8 +2512,13 @@ function createRace(){
   const org=(document.getElementById('nr-org')||{}).value||'';
   const liveTiming=((document.getElementById('nr-livetiming')||{}).value||'').trim();
   const startDate=document.getElementById('nr-start').value||'';
-  const endDate=document.getElementById('nr-end').value||'';
+  let endDate=document.getElementById('nr-end').value||'';
   if(!name){alert('Inserisci il nome');return;}
+  // 27/11/2026 (revisione): date coerenti (fine prima dell'inizio = gara mai attiva); fine vuota = gara di un giorno
+  if(startDate&&!endDate)endDate=startDate;
+  if(startDate&&endDate&&endDate<startDate){alert('La data di fine e\' prima della data di inizio');return;}
+  // doppio tocco su CREA GARA = due gare uguali: si crea una sola volta
+  if(window._rtCreatingRace)return;window._rtCreatingRace=true;setTimeout(()=>{window._rtCreatingRace=false;},5000);
   const id='race_'+Date.now();
   const raceIndex={name,circuit,org,liveTiming,startDate,endDate,entryCount:0,pilotCount:0,createdAt:new Date().toISOString()};
   let draftEL={};
@@ -2261,64 +2533,65 @@ function createRace(){
   u['races_index/'+id]=raceIndex;
   u['races/'+id]={pilots:{},statuses:{},notes:{},trackSections:["PARTENZA","CURVA 1","RETTILINEO 1","CURVA 2","ESSE","RETTILINEO 2","ARRIVO"],trackStatus:{},entryList:draftEL,schedule:{},days:[],finals:[]};
   update(ref(db),u).then(()=>{
+    window._rtCreatingRace=false;
     switchRace(id);
     closeModal();
     showTab('gare');
-  });
+  }).catch(e=>{window._rtCreatingRace=false;alert('Gara non creata: '+((e&&e.message)||'errore di rete'));});
 }
 window.createRace=createRace;
 
 function openRaceSettings(raceId){
   const r=races[raceId];if(!r)return;
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>'
-    +'<div class="modal-title"><i class="ic ic-gear"></i> '+r.name+'</div>'
+    +'<div class="modal-title"><i class="ic ic-gear"></i> '+rtEsc(r.name||'')+'</div>'
     +'<div class="form-group"><label class="form-label">Nome Gara</label>'
-    +'<input class="form-input" id="rs-name" value="'+r.name+'"></div>'
+    +'<input class="form-input" id="rs-name" value="'+rtEsc(r.name||'')+'"></div>'
     +'<div class="form-group"><label class="form-label">Circuito</label>'
-    +'<input class="form-input" id="rs-circuit" value="'+(r.circuit||'')+'"></div>'
+    +'<input class="form-input" id="rs-circuit" value="'+rtEsc(r.circuit||'')+'"></div>'
     +'<div class="form-group"><label class="form-label">Organizzazione</label>'
     +'<select class="form-input" id="rs-org" onchange="rtLiveCheck()">'+orgOptions(r.org||'')+'</select></div>'
     +'<div class="form-group"><label class="form-label">URL Live Timing (opzionale)</label>'
-    +'<input class="form-input" id="rs-livetiming" value="'+(r.liveTiming||'')+'" placeholder="default organizzazione se vuoto" oninput="rtLiveCheck()">'
+    +'<input class="form-input" id="rs-livetiming" value="'+rtEsc(r.liveTiming||'')+'" placeholder="default organizzazione se vuoto" oninput="rtLiveCheck()">'
     +'<div id="rs-lt-chk" style="font-size:12px;font-weight:700;margin-top:6px"></div></div>'
     +'<div style="display:flex;gap:8px">'
     +'<div class="form-group" style="flex:1"><label class="form-label">Data Inizio</label>'
-    +'<input class="form-input" id="rs-start" type="date" value="'+(r.startDate||'')+'"></div>'
+    +'<input class="form-input" id="rs-start" type="date" value="'+rtEsc(r.startDate||'')+'"></div>'
     +'<div class="form-group" style="flex:1"><label class="form-label">Data Fine</label>'
-    +'<input class="form-input" id="rs-end" type="date" value="'+(r.endDate||'')+'"></div></div>'
+    +'<input class="form-input" id="rs-end" type="date" value="'+rtEsc(r.endDate||'')+'"></div></div>'
     /* 14/11/2026: orari delle premiazioni dal programma ufficiale (servono al server per gli avvisi pole/podio e al Programma) */
     /* 14/11/2026: percorso dei risultati Apex della gara (serve al server multi-gara per seguirla da solo) */
     +'<div class="form-group"><label class="form-label">Risultati ufficiali (link o percorso)</label>'
-    +'<input class="form-input" id="rs-apex" placeholder="https://www.apex-timing.com/goracing/results.php?path=/…" value="'+(r.apexPath||'')+'">'
+    +'<input class="form-input" id="rs-apex" placeholder="https://www.apex-timing.com/goracing/results.php?path=/…" value="'+rtEsc(r.apexPath||'')+'">'
     +'<div style="font-size:11px;color:var(--text4);margin-top:4px">Con questo il server segue la gara da solo: entry list, gruppi, arrivi, live.</div></div>'
     +'<div class="form-group"><label class="form-label">Pagina con i PDF dell\'entry list (facoltativo)</label>'
-    +'<input class="form-input" id="rs-elpage" placeholder="https://… (pagina con i PDF Entry List)" value="'+(r.entryListPage||'')+'">'
+    +'<input class="form-input" id="rs-elpage" placeholder="https://… (pagina con i PDF Entry List)" value="'+rtEsc(r.entryListPage||'')+'">'
     +'<div style="font-size:11px;color:var(--text4);margin-top:4px">Prima che i risultati ufficiali abbiano i piloti, l\'app legge i PDF (anche scansionati): piloti segnati DA CONFERMARE.</div></div>'
     +'<div class="form-group"><label class="form-label">Premiazione poleman (se nel programma)</label>'
     +'<input class="form-input" id="rs-aw-pole" type="datetime-local" value="'+(((r.awards||{}).pole)||'')+'"></div>'
     +'<div class="form-group"><label class="form-label">Premiazione finali</label>'
     +'<input class="form-input" id="rs-aw-final" type="datetime-local" value="'+((((r.awards||{}).final)||'')==='dopo'?'':(((r.awards||{}).final)||''))+'">'
     +'<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:var(--text2)"><input type="checkbox" id="rs-aw-dopo"'+((((r.awards||{}).final)||'')==='dopo'?' checked':'')+'> Subito dopo la finale di ogni categoria</label></div>'
-    +'<button class="form-submit" onclick="saveRaceSettings(\''+raceId+'\')">SALVA</button>'
+    +'<button class="form-submit" onclick="saveRaceSettings('+rtJsArg(raceId)+')">SALVA</button>'
     +'<div style="margin-top:20px;border-top:1px solid var(--border);padding-top:16px">'
     +'<div style="font-size:12px;font-weight:800;color:var(--text);margin-bottom:12px;letter-spacing:1px">CARICA DATI</div>'
     +'<div class="upload-zone" onclick="document.getElementById(\'ul-entry\').click()">'
     +'<div class="upload-zone-label"><i class="ic ic-list"></i> ENTRY LIST</div>'
     +'<div class="upload-zone-hint">JSON con tutti i piloti iscritti</div>'
-    +'<input type="file" id="ul-entry" accept=".json" style="display:none" onchange="uploadEntryList(event,\''+raceId+'\')"></div>'
+    +'<input type="file" id="ul-entry" accept=".json" style="display:none" onchange="uploadEntryList(event,'+rtJsArg(raceId)+')"></div>'
     +'<div class="upload-zone" onclick="document.getElementById(\'ul-mypilots\').click()">'
     +'<div class="upload-zone-label"><i class="ic ic-star"></i> I MIEI PILOTI</div>'
     +'<div class="upload-zone-hint">JSON con la lista dei tuoi piloti da seguire</div>'
-    +'<input type="file" id="ul-mypilots" accept=".json" style="display:none" onchange="uploadMyPilots(event,\''+raceId+'\')"></div>'
+    +'<input type="file" id="ul-mypilots" accept=".json" style="display:none" onchange="uploadMyPilots(event,'+rtJsArg(raceId)+')"></div>'
     +'<div class="upload-zone" onclick="document.getElementById(\'ul-schedule\').click()">'
     +'<div class="upload-zone-label"><i class="ic ic-calendar"></i> PROGRAMMA</div>'
     +'<div class="upload-zone-hint">JSON con orari e sessioni per giorno</div>'
-    +'<input type="file" id="ul-schedule" accept=".json" style="display:none" onchange="uploadSchedule(event,\''+raceId+'\')"></div>'
+    +'<input type="file" id="ul-schedule" accept=".json" style="display:none" onchange="uploadSchedule(event,'+rtJsArg(raceId)+')"></div>'
     +'<div class="upload-zone" onclick="document.getElementById(\'ul-assign\').click()" style="border-color:#fbbf24">'
     +'<div class="upload-zone-label" style="color:#fbbf24"><i class="ic ic-refresh"></i> AGGIORNA ASSEGNAZIONI</div>'
-    +'<div class="upload-zone-hint">Gruppi, serie, prefinal dai risultati ufficiali.<br>Piloti assenti = eliminati automaticamente.</div>'
-    +'<input type="file" id="ul-assign" accept=".json" style="display:none" onchange="uploadAssignments(event,\''+raceId+'\')"></div>'
-    +'<div class="upload-zone" style="border-color:#a78bfa;cursor:pointer" onclick="openWSKPasteModal(\''+raceId+'\')">'
+    +'<div class="upload-zone-hint">Gruppi, serie, prefinal dai risultati ufficiali.<br>Eliminati solo se scritto nel file (eliminated: true).</div>'
+    +'<input type="file" id="ul-assign" accept=".json" style="display:none" onchange="uploadAssignments(event,'+rtJsArg(raceId)+')"></div>'
+    +'<div class="upload-zone" style="border-color:#a78bfa;cursor:pointer" onclick="openWSKPasteModal('+rtJsArg(raceId)+')">'
     +'<div class="upload-zone-label" style="color:#a78bfa"><i class="ic ic-download"></i> INCOLLA HEATS DA WSK</div>'
     +'<div class="upload-zone-hint">Incolla il JSON generato dal bookmarklet WSK.<br>Aggiorna automaticamente le heat di tutti i piloti.</div>'
     +'</div>'
@@ -2338,7 +2611,7 @@ function openWSKPasteModal(raceId){
     +'3. Aspetta qualche secondo, poi incolla qui sotto</div>'
     +'<div class="form-group"><label class="form-label">JSON copiato dal bookmarklet</label>'
     +'<textarea class="form-textarea" id="wsk-paste-input" placeholder=\'[{"num":"563","heats":["B-C","B-D"]}, ...]\' style="min-height:120px;font-size:11px"></textarea></div>'
-    +'<button class="form-submit" onclick="applyWSKHeats(\''+raceId+'\')">APPLICA</button>');
+    +'<button class="form-submit" onclick="applyWSKHeats('+rtJsArg(raceId)+')">APPLICA</button>');
   // Prova a leggere dagli appunti automaticamente
   navigator.clipboard.readText().then(text=>{
     if(text&&text.trim().startsWith('[')){
@@ -2407,7 +2680,7 @@ function showWSKBookmarklet(){
     +'else if(f.startsWith(\'kz2\'))cat=\'KZ2\';'
     +'else if(f.startsWith(\'ok_\'))cat=\'OK\';'
     +'if(!cat)return;'
-    +'const hm=t.match(/Eliminatory Heats ([A-E]-[A-E])/);'
+    +'const hm=t.match(/Eliminatory Heats ([A-Z]-[A-Z])/);'
     +'const wpm=t.match(/Warm UP Prefinal ([AB])/);'
     +'const isFinal=t.trim()===\'FINAL\';'
     +'if(hm)links.push({url:base+f,type:\'heat\',pair:hm[1],cat});'
@@ -2463,6 +2736,8 @@ function saveRaceSettings(raceId){
   const startDate=document.getElementById('rs-start').value||'';
   const endDate=document.getElementById('rs-end').value||'';
   if(!name)return;
+  // 27/11/2026 (revisione): fine prima dell'inizio = gara mai attiva per server e app
+  if(startDate&&endDate&&endDate<startDate){alert('La data di fine e\' prima della data di inizio');return;}
   const u={};
   u['races_index/'+raceId+'/name']=name;
   u['races_index/'+raceId+'/circuit']=circuit;
@@ -2483,7 +2758,7 @@ function saveRaceSettings(raceId){
   const awF=awDopo?'dopo':((document.getElementById('rs-aw-final')||{}).value||'').trim();
   u['races_index/'+raceId+'/awards/pole']=awP||null;
   u['races_index/'+raceId+'/awards/final']=awF||null;
-  update(ref(db),u).then(()=>{closeModal();});
+  update(ref(db),u).then(()=>{closeModal();}).catch(er=>alert('Impostazioni non salvate: '+((er&&er.message)||'errore di rete')));
 }
 window.saveRaceSettings=saveRaceSettings;
 
@@ -2501,11 +2776,27 @@ function uploadEntryList(event,raceId){
         entryList=data;
       }
       Object.values(entryList).forEach(d=>{if(d&&d.cat)d.cat=normCat(d.cat);});
-      const count=Object.keys(entryList).length;
+      /* 27/11/2026 (revisione): prima il file SOSTITUIVA l'entry list condivisa (per tutti), cancellando arrivi, griglie,
+         eliminati e serie scritti dal server, senza conferma. Ora i piloti del file si AGGIUNGONO o AGGIORNANO campo per campo:
+         nessun pilota e nessun dato gia' presente viene tolto. Solo amministratore. */
+      if(!rtCanDeleteRace()){alert('Solo l\'amministratore puo\' caricare l\'entry list');return;}
+      const keys=Object.keys(entryList).filter(k=>k&&!/[.#$\[\]\/]/.test(k)&&entryList[k]&&typeof entryList[k]==='object');
+      if(!keys.length){alert('Nessun pilota nel file');return;}
+      const cur=(raceId===activeRaceId?currentEntryList:null)||{};
+      const nNew=keys.filter(k=>!cur[k]).length;
+      if(!confirm('Entry list: '+keys.length+' piloti nel file'+(raceId===activeRaceId?' ('+nNew+' nuovi, '+(keys.length-nNew)+' aggiornati)':'')+'. Nessun pilota gia\' presente viene tolto. Procedo?'))return;
       const u={};
-      u['races/'+raceId+'/entryList']=entryList;
-      u['races_index/'+raceId+'/entryCount']=count;
-      update(ref(db),u).then(()=>{alert('Entry list caricata: '+count+' piloti');closeModal();});
+      /* 27/11/2026 (revisione-2): i campi a oggetto (result, out, grid...) si uniscono voce per voce: prima un file con
+         result:{Q-S1:3} cancellava gli altri arrivi del pilota (A-B, PF-A...) scritti dal server */
+      const okK=f=>f&&!/[.#$\[\]\/]/.test(f);
+      keys.forEach(k=>{Object.entries(entryList[k]).forEach(([f,v])=>{if(!okK(f)||v===undefined)return;
+        const base=['races/',raceId,'/entryList/',k,'/',f].join('');
+        if(v&&typeof v==='object'&&!Array.isArray(v)){Object.entries(v).forEach(([f2,v2])=>{if(okK(f2)&&v2!==undefined&&v2!==null)u[[base,'/',f2].join('')]=v2;});}
+        else if(v!==null)u[base]=v;});});
+      update(ref(db),u).then(()=>ref(db,'races/'+raceId+'/entryList').once('value')).then(sn=>{
+        const n=Object.keys(sn.val()||{}).length;
+        return update(ref(db),{['races_index/'+raceId+'/entryCount']:n}).then(()=>{alert('Entry list: '+keys.length+' piloti caricati, '+n+' in totale');closeModal();});
+      }).catch(er=>alert('Entry list non caricata: '+((er&&er.message)||'errore')));
     }catch(err){alert('File non valido');}
   };
   reader.readAsText(file);event.target.value='';
@@ -2525,11 +2816,14 @@ function uploadMyPilots(event,raceId){
       } else {
         pilotsList=Object.values(data);
       }
+      // 27/11/2026 (revisione): sostituisce i tuoi piloti e AZZERA stati e note: prima senza chiedere
+      if(window._rtViewAs){try{showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}catch(_){}return;}
+      if(!confirm('Caricare '+pilotsList.length+' piloti? I tuoi piloti attuali in questa gara vengono sostituiti e stati e note azzerati.'))return;
       // For each pilot, look up in entry list to fill details
       const pilotsObj={};const newStatuses={};const newNotes={};const newTrack={};
       // First fetch current entry list
-      fetch('https://karting-tools-default-rtdb.firebaseio.com/races/'+raceId+'/entryList.json')
-        .then(r=>r.json()).then(el=>{
+      fetch(RT_DB_URL+'/races/'+raceId+'/entryList.json')
+        .then(r=>r.json()).then(_rtNeutroVal).then(el=>{
           el=el||{};
           pilotsList.forEach(mp=>{
             const num=mp.num?mp.num.toString():(mp.number?mp.number.toString():'');
@@ -2551,7 +2845,7 @@ function uploadMyPilots(event,raceId){
           u['races/'+raceId+'/users/'+currentUserId+'/trackStatus']=newTrack;
           u['races_index/'+raceId+'/pilotCount']=count;
           update(ref(db),u).then(()=>{alert(''+count+' piloti caricati');closeModal();});
-        });
+        }).catch(er=>alert('Piloti non caricati: '+((er&&er.message)||'errore di rete')));
     }catch(err){alert('File non valido');}
   };
   reader.readAsText(file);event.target.value='';
@@ -2573,11 +2867,14 @@ function uploadSchedule(event,raceId){
       }
       Object.values(schedule).forEach(sl=>{(Array.isArray(sl)?sl:Object.values(sl||{})).forEach(x=>{if(x&&x.cat)x.cat=normCat(x.cat);});});
       (Array.isArray(finals)?finals:Object.values(finals||{})).forEach(f=>{if(f&&f.cat)f.cat=normCat(f.cat);});
+      // 27/11/2026 (revisione): il programma si sostituisce per tutti: solo amministratore e con conferma (prima chiunque, senza chiedere)
+      if(!rtCanDeleteRace()){alert('Solo l\'amministratore puo\' caricare il programma');return;}
+      if(!confirm('Sostituire il programma della gara per tutti con quello del file ('+days.length+' giorni)?'))return;
       const u={};
       u['races/'+raceId+'/schedule']=schedule;
       u['races/'+raceId+'/days']=days;
       u['races/'+raceId+'/finals']=finals;
-      update(ref(db),u).then(()=>{alert('Programma caricato: '+days.length+' giorni');closeModal();});
+      update(ref(db),u).then(()=>{alert('Programma caricato: '+days.length+' giorni');closeModal();}).catch(er=>alert('Programma non caricato: '+((er&&er.message)||'errore')));
     }catch(err){alert('File non valido');}
   };
   reader.readAsText(file);event.target.value='';
@@ -2590,6 +2887,9 @@ window.uploadSchedule=uploadSchedule;
 // heats[] è un array di coppie es. ["B-D","B-C"] — il pilota compare in quegli slot
 function uploadAssignments(event,raceId){
   const file=event.target.files[0];if(!file)return;
+  // 27/11/2026 (revisione): usa piloti ed entry list della gara ATTIVA: da un'altra gara mescolava i dati delle due
+  if(raceId!==activeRaceId){alert('Apri prima questa gara (rendila attiva), poi aggiorna le assegnazioni');event.target.value='';return;}
+  if(!rtCanDeleteRace()){alert('Solo l\'amministratore puo\' aggiornare le assegnazioni');event.target.value='';return;}
   const reader=new FileReader();
   reader.onload=e=>{
     try{
@@ -2665,7 +2965,7 @@ function uploadAssignments(event,raceId){
       let msg='Assegnazioni aggiornate!\n'+updated+' piloti aggiornati';
       if(hasHeats)msg+='\n(formato heats[] — corrispondenza slot precisa)';
       else if(hasGroup)msg+='\n(formato group legacy)';
-      if(eliminated)msg+='\n'+eliminated+' piloti eliminati (non in lista)';
+      if(eliminated)msg+='\n'+eliminated+' piloti eliminati (segnati nel file)';
       if(reactivated)msg+='\n'+reactivated+' piloti riattivati';
       alert(msg);
       closeModal();
@@ -2676,6 +2976,8 @@ function uploadAssignments(event,raceId){
 window.uploadAssignments=uploadAssignments;
 
 function loadDefaultWSK(raceId){
+  // 27/11/2026 (revisione): nessun pulsante la usa; sostituirebbe entry list e programma con dati vecchi: solo amministratore
+  if(!rtCanDeleteRace())return;
   if(!confirm('Caricare i dati WSK Super Master Franciacorta predefiniti?'))return;
   const u={};
   u['races/'+raceId+'/entryList']=ENTRY_LIST;
@@ -2687,11 +2989,24 @@ function loadDefaultWSK(raceId){
 }
 window.loadDefaultWSK=loadDefaultWSK;
 
+/* 27/11/2026 (revisione): prima ELIMINA era visibile a TUTTI e cancellava l'intera gara per tutti (indice + dati), senza copia,
+   con un solo OK. Ora: solo amministratore, e la gara viene NASCOSTA (races_index/<id>/hidden), non cancellata:
+   i dati restano, l'amministratore la vede ancora e puo' ripristinarla; il server non avvia piu' le sue istanze. */
+function rtCanDeleteRace(){try{return rtIsAdmin()||(!rtAuthGateOn()&&currentUserId===SERVER_OWNER);}catch(e){return false;}}
 function deleteRace(raceId){
-  if(!confirm('Eliminare questa gara? Tutti i dati verranno persi.'))return;
-  const u={};u['races_index/'+raceId]=null;u['races/'+raceId]=null;
+  if(!rtCanDeleteRace()){try{showToast('Solo l\'amministratore puo\' eliminare una gara');}catch(_){}return;}
+  if(window._rtViewAs){try{showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}catch(_){}return;}
+  const r=races[raceId]||{};
+  if(!confirm('Nascondere la gara "'+(r.name||raceId)+'" a tutti? I dati restano salvati e puoi ripristinarla.'))return;
+  const u={};u['races_index/'+raceId+'/hidden']={by:currentUserId,at:Date.now()};
   update(ref(db),u);
 }
+window.deleteRace=deleteRace;
+function restoreRace(raceId){
+  if(!rtCanDeleteRace())return;
+  const u={};u['races_index/'+raceId+'/hidden']=null;update(ref(db),u);
+}
+window.restoreRace=restoreRace;
 window.deleteRace=deleteRace;
 
 // ══════════════════════════════════════
@@ -2725,7 +3040,7 @@ function filterPilots(q){
     myP.forEach(m=>{html+=searchResultItem(m);});
   }
   Object.entries(otherGroups).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([team,members])=>{
-    html+='<div class="search-group-label">'+team+' ('+members.length+')</div>';
+    html+='<div class="search-group-label">'+rtEsc(team)+' ('+members.length+')</div>';
     members.sort((a,b)=>parseInt(a.num)-parseInt(b.num)).forEach(m=>{html+=searchResultItem(m);});
   });
   resultsEl.innerHTML=html;
@@ -2769,6 +3084,12 @@ function slotHasRun(slot){
    Ufficiale = badge pieno; provvisoria o solo dal live = badge vuoto (bordo). corr = corretta dopo la pubblicazione. */
 var resultStatus={};
 function resStatusOf(cat,k){try{const c=resultStatus[String(cat||'').replace(/[.#$\[\]\/]/g,'_')]||{};return c[String(k).replace(/[.#$\[\]\/]/g,'_')]||null;}catch(e){return null;}}
+/* 28/11/2026 (Fable, notte): quando un pilota esce dalla classifica ufficiale (squalificato, escluso, non partito) il server toglie
+   la posizione e scrive il motivo in entryList/<num>/fuori/<chiave>. L'app non lo leggeva: al posto dell'arrivo restava la
+   posizione in griglia, come se il turno non fosse finito, e il rischio contava quella manche come ancora da correre. */
+function fuoriOf(e,k){try{const f=e&&e.fuori&&e.fuori[k];return f?String(f):'';}catch(x){return'';}}
+/* risultati per i conti: una manche con motivo "fuori" e senza posizione vale come corsa e non classificata ('—') */
+function resConFuori(e){const res=Object.assign({},(e&&e.result)||{});try{Object.keys((e&&e.fuori)||{}).forEach(k=>{if(e.fuori[k]&&(res[k]===undefined||res[k]===null||res[k]===''))res[k]='—';});}catch(x){}return res;}
 function gridBadge(num,slot){
   const k=slotKeyOf(slot);if(!k)return'';
   const e=currentEntryList[num]||{};let r=e.result&&e.result[k];
@@ -2778,6 +3099,9 @@ function gridBadge(num,slot){
     const old=e.result[['PAR-',String(activeDay).toUpperCase(),'-',f].join('')];
     if(old){const same=((currentSchedule||{})[activeDay]||[]).filter(x=>x&&x.type==='parity'&&x.cat===slot.cat&&String(x.filter||'').trim().toUpperCase()===f);
       const last=same.sort((a,b)=>slotMins(b.time)-slotMins(a.time))[0];if(last&&last.time===slot.time)r=old;}}catch(x){}}
+  const _fu=(r===undefined||r===null||r==='')?fuoriOf(e,k):'';
+  if(_fu&&slotHasRun(slot))
+    return['<span title="Fuori dalla classifica ufficiale: ',rtEsc(_fu),'" style="font-family:\'Chakra Petch\',sans-serif;font-size:11px;font-weight:900;color:#fff;background:#dc2626;border-radius:5px;padding:1px 7px;flex-shrink:0;white-space:nowrap;max-width:11em;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase"><i class="ic ic-close"></i> ',rtEsc(_fu),'</span>'].join('');
   const _out=(e.out&&e.out[k])||/^(X|DNF|DNS|RIT|AB|NC|RET|DSQ|SQ)/i.test(String(r||''));
   if(r!==undefined&&r!==null&&r!==''&&slotHasRun(slot)&&_out)
     return'<span title="Uscito: posizione in classifica" style="font-family:\'Chakra Petch\',sans-serif;font-size:12px;font-weight:900;color:#fff;background:#dc2626;border-radius:5px;padding:1px 7px;flex-shrink:0"><i class="ic ic-close"></i>'+(/^\d+$/.test(String(r))?' '+r+'°':/DSQ|SQ/i.test(String(r))?' SQ':'')+'</span>';
@@ -2791,7 +3115,7 @@ function gridBadge(num,slot){
 }
 /* 15/11/2026 (Andrea): matita delle note sempre visibile (non solo se c'e' gia' una nota), area di tocco 44px */
 function noteBtn(num){const n=String(num).replace(/[^0-9A-Za-z_-]/g,'');
-  return'<button onclick="event.stopPropagation();editPilotNote(\''+n+'\')" aria-label="Nota" style="margin:-12px -10px -12px 0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--text3);font-size:18px;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;-webkit-tap-highlight-color:rgba(255,255,255,.15)"><i class="ic ic-note"></i></button>';}
+  return'<button onclick="event.stopPropagation();editPilotNote('+rtJsArg(n)+')" aria-label="Nota" style="margin:-12px -10px -12px 0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--text3);font-size:18px;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;-webkit-tap-highlight-color:rgba(255,255,255,.15)"><i class="ic ic-note"></i></button>';}
 /* 18/11/2026 (Andrea): pilota di un team seguito che compra anche il pacchetto personale -> diventa anche mio pilota
    (pillole e note sue), resta nel riquadro del team con l'etichetta "PERS". La nota gia' scritta sul pilota resta.
    Si segna e si toglie dalla finestra della nota (matita), solo per i piloti dei team seguiti. */
@@ -2811,7 +3135,7 @@ function mediaOf(num){try{const m=(window._rtMedia||{})[currentUserId]||{};const
 /* 22/11/2026 (Andrea): si mostra il dato che interessa per quel pilota: evidenziato VIDEO → solo clip, FOTO → solo foto,
    entrambi o nessuno (o pilota non seguito) → clip e foto. Se il dato che interessa e' 0, il contatore non compare. */
 function mediaChip(p){const x=p&&mediaOf(p.num);if(!x)return'';
-  const mp=(typeof pilots!=='undefined'&&pilots.find(y=>y.num===String(p.num)))||p;
+  const mp=(typeof pilots!=='undefined'&&pilots.find(y=>String(y.num)===String(p.num)))||p;
   const v=hasVideo(mp),f=hasFoto(mp),showC=v||!f,showF=f||!v,c=+x.c||0,ff=+x.f||0;
   if(!((showC&&c)||(showF&&ff)))return'';
   const t=[];if(showC)t.push('<i class="ic ic-video"></i>'+c);if(showF)t.push('<i class="ic ic-camera"></i>'+ff);
@@ -2831,7 +3155,7 @@ function fotoChips(p){if(!FOTO_OPTS.length||!hasFoto(p))return'';
   return fotoTagsOf(p).map(v=>'<span title="Foto" style="font-family:\'Chakra Petch\',sans-serif;font-size:9px;font-weight:700;color:#7dd3fc;border:1px solid rgba(125,211,252,.45);border-radius:4px;padding:0 4px;flex-shrink:0;line-height:14px"><i class="ic ic-hl-foto"></i> '+FOTO_OPTS.find(o=>o[0]===v)[1]+'</span>').join('');}
 function fotoRowHtml(p,quick){if(!FOTO_OPTS.length||!hasFoto(p))return'';const on=fotoTagsOf(p);
   return'<div style="display:flex;align-items:center;gap:6px;margin:8px 0 2px;flex-wrap:wrap"><span class="note-label" style="margin:0 4px 0 0">Foto</span>'
-    +FOTO_OPTS.map(([v,l])=>'<button onclick="togglePilotFotoTag(\''+p.num+'\',\''+v+'\','+(quick?1:0)+')" style="min-height:36px;padding:0 10px;border-radius:7px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;touch-action:manipulation;'
+    +FOTO_OPTS.map(([v,l])=>'<button onclick="togglePilotFotoTag('+rtJsArg(p.num)+','+rtJsArg(v)+','+(quick?1:0)+')" style="min-height:36px;padding:0 10px;border-radius:7px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;touch-action:manipulation;'
       +(on.includes(v)?'background:#7dd3fc;color:#0b1220;border:1px solid #7dd3fc':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>').join('')+'</div>';}
 function togglePilotFotoTag(num,v,quick){
   const p=pilots.find(x=>x.num===String(num));if(!p)return;
@@ -2847,7 +3171,7 @@ function reelPickerHtml(num){
   const p=pilots.find(x=>x.num===String(num));if(!p||!hasVideo(p))return'';
   return'<div style="margin-top:12px;font-size:10px;font-weight:800;letter-spacing:.08em;color:var(--text4)">REEL</div><div style="display:flex;gap:8px;margin-top:6px">'
     +REEL_OPTS.map(([v,l])=>{const on=String(p.reel||'30')===v;
-      return'<button onclick="setPilotReel(\''+p.num+'\',\''+v+'\')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
+      return'<button onclick="setPilotReel('+rtJsArg(p.num)+','+rtJsArg(v)+')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
         +(on?'background:#e9d5a8;color:#1a160e;border:1px solid #e9d5a8':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>';}).join('')+'</div>';
 }
 /* 19/11/2026 (Andrea): durata reel cambiabile direttamente dalla scheda nella lista Piloti */
@@ -2855,7 +3179,7 @@ function reelRowHtml(p){
   if(!hasVideo(p))return'';
   return'<div style="display:flex;align-items:center;gap:6px;margin:8px 0 2px"><span class="note-label" style="margin:0 4px 0 0">Reel</span>'
     +REEL_OPTS.map(([v,l])=>{const on=String(p.reel||'30')===v;
-      return'<button onclick="setPilotReelQuick(\''+p.num+'\',\''+v+'\')" style="min-width:52px;min-height:36px;border-radius:7px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;touch-action:manipulation;'
+      return'<button onclick="setPilotReelQuick('+rtJsArg(p.num)+','+rtJsArg(v)+')" style="min-width:52px;min-height:36px;border-radius:7px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;touch-action:manipulation;'
         +(on?'background:#e9d5a8;color:#1a160e;border:1px solid #e9d5a8':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>';}).join('')+'</div>';
 }
 function setPilotReelQuick(num,v){
@@ -2878,8 +3202,8 @@ function persToggleHtml(num){
   if(!ft)return'';
   const st='width:100%;margin-top:10px;min-height:44px;border-radius:8px;background:none;font-family:inherit;font-weight:800;font-size:12px;letter-spacing:.05em;cursor:pointer;';
   return mine
-    ?'<button style="'+st+'border:1px solid var(--border2,#444);color:var(--text3)" onclick="removeTeamPilotPersonal(\''+num+'\')">TOGLI DAL PERSONALE (resta nel team)</button>'
-    :'<button style="'+st+'border:1px solid rgba(74,222,128,.5);color:#4ade80" onclick="savePilotNote(\''+num+'\');addTeamPilotPersonal(\''+num+'\',true)">SEGNA ANCHE PERSONALE</button>';
+    ?'<button style="'+st+'border:1px solid var(--border2,#444);color:var(--text3)" onclick="removeTeamPilotPersonal('+rtJsArg(num)+')">TOGLI DAL PERSONALE (resta nel team)</button>'
+    :'<button style="'+st+'border:1px solid rgba(74,222,128,.5);color:#4ade80" onclick="savePilotNote('+rtJsArg(num)+');addTeamPilotPersonal('+rtJsArg(num)+',true)">SEGNA ANCHE PERSONALE</button>';
 }
 function removeTeamPilotPersonal(num){
   num=String(num);const p=pilots.find(x=>x.num===num);if(!p)return;
@@ -2890,7 +3214,7 @@ function removeTeamPilotPersonal(num){
 }
 window.removeTeamPilotPersonal=removeTeamPilotPersonal;
 function persBtn(num){const n=String(num).replace(/[^0-9A-Za-z_-]/g,'');
-  return'<button onclick="event.stopPropagation();addTeamPilotPersonal(\''+n+'\')" aria-label="Anche personale" title="Anche personale" style="min-height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--border2,#333);background:none;color:var(--text3);font-family:\'Chakra Petch\',sans-serif;font-size:10px;font-weight:800;cursor:pointer;flex-shrink:0;touch-action:manipulation">+ PERS.</button>';}
+  return'<button onclick="event.stopPropagation();addTeamPilotPersonal('+rtJsArg(n)+')" aria-label="Anche personale" title="Anche personale" style="min-height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--border2,#333);background:none;color:var(--text3);font-family:\'Chakra Petch\',sans-serif;font-size:10px;font-weight:800;cursor:pointer;flex-shrink:0;touch-action:manipulation">+ PERS.</button>';}
 function addTeamPilotPersonal(num,noAsk){
   num=String(num);if(pilots.find(p=>p.num===num))return;
   const e=(currentEntryList||{})[num];if(!e){alert('Pilota non trovato nella entry list');return;}
@@ -2915,15 +3239,15 @@ function searchResultItem(m){
   const prio=hl.includes('priority');
   const bd=isMine?(prio?'border:2px solid #f59e0b;background:rgba(245,158,11,.08)':'border-color:#22c55e;background:rgba(34,197,94,.06)'):(ft?'border:2px solid '+tc+';background:rgba(255,255,255,.03)':'');
   const badges=hl.map(h=>'<span class="hl-badge hl-'+h+' hl-mini"><i class="ic ic-hl-'+(h==='priority'?'prio':h)+'"></i></span>').join('');
-  return'<div class="search-result-item" style="'+bd+'" onclick="openPilotDetail(\''+m.num+'\')">'
-    +'<span class="sr-num" style="'+(isMine?'color:#22c55e':ft?'color:'+tc:'')+'">#'+m.num+'</span>'
+  return'<div class="search-result-item" style="'+bd+'" onclick="openPilotDetail('+rtJsArg(m.num)+')">'
+    +'<span class="sr-num" style="'+(isMine?'color:#22c55e':ft?'color:'+tc:'')+'">#'+rtEsc(m.num)+'</span>'
     +'<div style="flex:1;min-width:0">'
-    +'<div class="sr-name" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><span>'+m.name+'</span>'
+    +'<div class="sr-name" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><span>'+rtEsc(m.name)+'</span>'
     +(isMine?'<span style="font-size:10px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i> TUO</span>':'')
     +(ft&&!isMine?'<span style="font-size:10px;font-weight:800;color:'+tc+';border:1px solid '+tc+';border-radius:4px;padding:0 4px">TEAM</span>':'')
     +badges+(p?reelChip(p)+fotoChips(p)+persChip(p):mediaChip({num:m.num}))+'</div>'
-    +'<div class="sr-team">'+m.team+'</div>'+noteLine(m.num)+'</div>'
-    +'<span class="sr-cat '+catCls+'" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800">'+m.cat+'</span></div>';
+    +'<div class="sr-team">'+rtEsc(m.team)+'</div>'+noteLine(m.num)+'</div>'
+    +'<span class="sr-cat '+catCls+'" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800">'+rtEsc(m.cat)+'</span></div>';
 }
 window.filterPilots=filterPilots;
 function clearPilotsSearch(){const inp=document.getElementById('pilots-search');if(inp)inp.value='';filterPilots('');}
@@ -2945,13 +3269,13 @@ function openPilotDetail(num){
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>'
     +'<div class="detail-sheet">'
     +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">'
-    +'<span style="font-size:28px;font-weight:900">#'+num+'</span>'
+    +'<span style="font-size:28px;font-weight:900">#'+rtEsc(num)+'</span>'
     +(isMine?'<span style="font-size:11px;color:#22c55e;font-weight:800;border:1px solid #22c55e;padding:2px 8px;border-radius:4px"><i class="ic ic-star"></i> TUO PILOTA</span>':'')
     +'</div>'
-    +'<div style="font-size:18px;font-weight:800;color:var(--text);margin-bottom:4px">'+name+mediaChip({num:num})+'</div>'
-    +'<div style="font-size:15px;font-weight:700;color:var(--text3);margin-bottom:8px">'+team+'</div>'
+    +'<div style="font-size:18px;font-weight:800;color:var(--text);margin-bottom:4px">'+rtEsc(name)+mediaChip({num:num})+'</div>'
+    +'<div style="font-size:15px;font-weight:700;color:var(--text3);margin-bottom:8px">'+rtEsc(team)+'</div>'
     +'<div style="display:flex;gap:8px;margin-bottom:16px">'
-    +'<span class="'+catCls+'" style="font-size:12px;padding:3px 10px;border-radius:6px;font-weight:800;border:1px solid">'+cat+'</span>'
+    +'<span class="'+catCls+'" style="font-size:12px;padding:3px 10px;border-radius:6px;font-weight:800;border:1px solid">'+rtEsc(cat)+'</span>'
     +'<span class="parity-badge">'+parity+'</span></div>'
     +'<div id="detail-hist" style="margin-bottom:14px"></div>'
     +'<div class="form-group"><label class="form-label">Note su questo pilota</label>'
@@ -2959,10 +3283,10 @@ function openPilotDetail(num){
     +(isMine?'':'<div class="form-group"><label class="form-label">Lavoro</label><div class="hl-picker" id="f-hl">'+addHlHtml()+'</div></div>'
       +'<div class="form-group" id="f-reel-wrap"'+(_addHl.includes('video')?'':' style="display:none"')+'><label class="form-label">Reel</label><div id="f-reel" style="display:flex;gap:8px">'+addReelHtml()+'</div></div>')
     +'<div class="detail-actions">'
-    +'<button class="btn-note-pilot" onclick="saveDetailNote(\''+num+'\')"><i class="ic ic-save"></i> SALVA NOTE</button>'
-    +(isMine?'':'<button class="btn-add-pilot" onclick="addPilotFromDetail(\''+num+'\')">+ AGGIUNGI AI MIEI</button>')
+    +'<button class="btn-note-pilot" onclick="saveDetailNote('+rtJsArg(num)+')"><i class="ic ic-save"></i> SALVA NOTE</button>'
+    +(isMine?'':'<button class="btn-add-pilot" onclick="addPilotFromDetail('+rtJsArg(num)+')">+ AGGIUNGI AI MIEI</button>')
     +'</div>'
-    +(isMine?'<div style="margin-top:10px"><button class="pilot-edit-btn" style="width:100%;padding:10px;text-align:center" onclick="closeModal();openEditPilot(\''+num+'\')"><i class="ic ic-note"></i> MODIFICA PILOTA</button></div>':'')
+    +(isMine?'<div style="margin-top:10px"><button class="pilot-edit-btn" style="width:100%;padding:10px;text-align:center" onclick="closeModal();openEditPilot('+rtJsArg(num)+')"><i class="ic ic-note"></i> MODIFICA PILOTA</button></div>':'')
     +'</div>');
   loadPilotHistory(String(name).trim());
 }
@@ -2973,11 +3297,11 @@ function loadPilotHistory(name){
   const k=histKeyOf(name);if(!k)return;
   try{_fbDb.ref('history/'+k).once('value').then(s=>{
     const el=document.getElementById('detail-hist');if(!el)return;
-    const h=s.val();if(!h)return;
+    const h=_rtNeutroVal(s.val());if(!h)return;
     /* 19/11/2026 (Andrea): risultati in gergo di gara — Qualifiche, Manche 1/2/3 (in ordine di programma), Prefinale, Finale.
        Niente coppie di gruppi (A-C...) e niente prove libere / warm up. */
     const entries=Object.entries(h).filter(x=>x[1]);
-    const isHeat=k=>/^[A-H]-[A-H]$/.test(k)||/^(M|H)\d$/.test(k);
+    const isHeat=k=>/^[A-Z]-[A-Z]$/.test(k)||/^(M|H)\d$/.test(k);
     const draw=orders=>{
       el.innerHTML='<div class="form-label" style="margin-bottom:6px">Storico gare</div>'+entries.map(x=>x).sort((a,b)=>String(b[1].date||'').localeCompare(String(a[1].date||''))).map(([hk,r])=>{
         const res=r.result||{};const fmt=v=>/^\d+$/.test(String(v))?v+'°':esc(v);
@@ -3007,7 +3331,7 @@ function loadPilotHistory(name){
     const need=entries.filter(([hk,r])=>Object.keys(r.result||{}).filter(isHeat).length>1);
     if(need.length){const orders={};Promise.all(need.map(([hk,r])=>{const rid=(hk.match(/^(race_\d+|[^_]+(?:_[^_]+)*?)(?:_\d{1,3})?$/)||[])[1]||hk;
       return Promise.all([_fbDb.ref('races/'+rid+'/schedule').once('value'),_fbDb.ref('races/'+rid+'/days').once('value')]).then(([ss,ds])=>{
-        const sc=ss.val()||{};let days=ds.val()||Object.keys(sc);if(!Array.isArray(days))days=Object.values(days);const o={};let i=0;
+        const sc=_rtNeutroVal(ss.val())||{};let days=_rtNeutroVal(ds.val())||Object.keys(sc);if(!Array.isArray(days))days=Object.values(days);const o={};let i=0;
         const nice=t=>{t=String(t||'').trim();if(!t)return'Manche';t=t.charAt(0).toUpperCase()+t.slice(1).toLowerCase();return t.replace(/^Manches$/,'Manche').replace(/^Heats$/,'Heat');};
         days.forEach(dn=>{let arr=sc[dn]||[];if(!Array.isArray(arr))arr=Object.values(arr);let ses='';
           arr.slice().sort((a,b)=>slotMins(a.time)-slotMins(b.time)).forEach(sl=>{i++;if(!sl)return;if(sl.session)ses=sl.session;   // il nome della sessione sta sul primo turno del blocco
@@ -3062,11 +3386,24 @@ window.refreshPilotSearch=refreshPilotSearch;
 // ══════════════════════════════════════
 // TEAM
 // ══════════════════════════════════════
+/* 28/11/2026 (Fable, notte): porta un elemento al centro dello schermo. Le schede fuori dallo schermo non sono misurate finche' non
+   ci si arriva (vedi app.css): uno scorrimento animato verso un turno lontano si fermava prima. Qui si salta, si ricontrolla dopo
+   due disegni e si corregge (al massimo 4 volte). */
+function rtScrollCenter(el){
+  if(!el)return;let n=0;
+  const go=()=>{try{el.scrollIntoView({block:'center'});}catch(e){return;}n++;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const q=el.getBoundingClientRect();
+      if(Math.abs((q.top+q.bottom)/2-innerHeight/2)>60&&n<4)go();}));};
+  go();
+}
+window.rtScrollCenter=rtScrollCenter;
 function teamKey(name){return String(name||'').trim().toUpperCase().replace(/[.#$\[\]\/]/g,'_')||'_';}
 /* 18/11/2026 (Andrea): "AKM MOTORSPORT" e "ASD AKM MOTORSPORT" sono lo stesso team. Per confrontare i team si ignorano
    forme giuridiche (ASD, A.S.D., SSD, SRL, S.R.O., LTD, GMBH...), punteggiatura e accenti. La chiave salvata (teamKey) non cambia. */
 const TEAM_LEGAL=new Set(['ASD','SSD','SSDARL','SRL','SRLS','SNC','SAS','SPA','LTD','GMBH','BV','SL','SA','SRO','KFT','OY','AB','INC','LLC','SARL','SAS','EV','UG','AS','DOO']);
-function teamNorm(name){
+/* 28/11/2026 (Fable, notte): nel file c'erano DUE funzioni teamNorm; vale l'ultima dichiarata (piu' sotto, con TEAM/RACING TEAM),
+   quindi questa non e' mai stata usata. Rinominata per non ingannare chi legge: il comportamento dell'app non cambia. */
+function _teamNormNonUsata(name){
   return String(name||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\./g,'').replace(/[^A-Z0-9]+/g,' ')
     .trim().split(' ').filter(w=>w&&!TEAM_LEGAL.has(w)).join(' ');
 }
@@ -3074,7 +3411,14 @@ function sameTeam(a,b){const x=teamNorm(a),y=teamNorm(b);return!!x&&x===y;}
 function teamOfKey(t){return t&&(t.name||t.key);}
 function escAttr(s){return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');}
 // Piloti dell'entry list che appartengono al team, come oggetti simili ai piloti
+let _teCache=new Map(),_teEl=null,_teSig=null;   // 28/11/2026 (Fable, notte): iscritti di un team calcolati una volta per versione dell'entry list
 function teamEntrants(t){
+  if(currentEntryList!==_teEl||window._rtElSig!==_teSig){_teCache=new Map();_teEl=currentEntryList;_teSig=window._rtElSig;}
+  const ck=[t&&t.key,teamOfKey(t)].join('|');let c=_teCache.get(ck);
+  if(!c){c=_teamEntrantsCalc(t);_teCache.set(ck,c);}
+  return c.map(o=>Object.assign({},o));
+}
+function _teamEntrantsCalc(t){
   const out=[];
   Object.entries(currentEntryList).forEach(([num,e])=>{
     if(!e||!(teamKey(e.team)===t.key||sameTeam(e.team,teamOfKey(t))))return;
@@ -3112,24 +3456,25 @@ function teamsForSlot(slot){
 /* 19/11/2026 (Andrea): i piloti di un team seguito hanno pillole proprie e indipendenti (prima toccandone una cambiava tutto il team).
    Stato salvato per numero in statuses/<num> come per i miei piloti; senza dato = rosso. */
 function teamPilotTaskBtn(num,task){
+  if(task==='PISTA'&&pistaMerged(num))return pistaBtn(num,'padding:4px 8px;font-size:10px;');
   const s=(statuses[num]||{})[task]||'red';
-  return'<button class="task-btn '+s+'" style="padding:4px 8px;font-size:10px" onclick="toggleTask(\''+num+'\',\''+task+'\')">'+task+'</button>';
+  return'<button class="task-btn '+s+'" style="padding:4px 8px;font-size:10px" onclick="toggleTask('+rtJsArg(num)+','+rtJsArg(task)+')">'+task+'</button>';
 }
 function teamTaskBtn(key,task,small){
   const s=(teamStatuses[key]||{})[task]||'red';
   const sz=small?'style="padding:4px 8px;font-size:10px"':'';
-  return'<button class="task-btn '+s+'" '+sz+' onclick="toggleTeamTask(\''+escAttr(key)+'\',\''+task+'\')">'+task+'</button>';
+  return'<button class="task-btn '+s+'" '+sz+' onclick="toggleTeamTask(\''+escAttr(key)+'\','+rtJsArg(task)+')">'+task+'</button>';
 }
 /* 20/11/2026 (Andrea): punti di scatto dei piloti del team in pista, uno per pilota */
 function teamSpotsRow(list){if(!venueMap()||!list||!list.length)return'';
-  const it=list.map(p=>{const sp=spotPill(p.num);return sp?'<span class="tsp-item"><span class="inner-num">#'+p.num+'</span>'+sp+'</span>':'';}).filter(Boolean);
+  const it=list.map(p=>{const sp=spotPillRaw(p.num);return sp?'<span class="tsp-item"><span class="inner-num">#'+rtEsc(p.num)+'</span>'+sp+'</span>':'';}).filter(Boolean);
   return it.length?'<div class="tasks tsp-row" style="margin-top:6px;flex-wrap:wrap">'+it.join('')+'</div>':'';}
 function teamsViewHasCards(){try{return teamViewMode()!=='cards';}catch(_){return false;}}
 function teamsSlotHtml(slot){
   const list=teamsForSlot(slot);if(!list.length)return'';
   return list.map(({t,inSlot,waiting})=>'<div class="card-inner team-inner"><div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">'
-    +'<span class="inner-num"><i class="ic ic-team"></i></span><span class="inner-name">'+t.name+'</span>'
-    +'<span style="font-size:10px;font-weight:800;color:#a78bfa">'+(inSlot.length?inSlot.length+' in pista: '+inSlot.map(p=>'#'+p.num+(gridPos(p.num,slot)?' <span style="color:#e9d5a8">P'+gridPos(p.num,slot)+'</span>':'')).join(' · '):'')
+    +'<span class="inner-num"><i class="ic ic-team"></i></span><span class="inner-name">'+rtEsc(t.name)+'</span>'
+    +'<span style="font-size:10px;font-weight:800;color:#a78bfa">'+(inSlot.length?inSlot.length+' in pista: '+inSlot.map(p=>'#'+rtEsc(p.num)+(gridPos(p.num,slot)?' <span style="color:#e9d5a8">P'+gridPos(p.num,slot)+'</span>':'')).join(' · '):'')
     +(waiting.length?(inSlot.length?' · ':'')+'<i class="ic ic-wait"></i> '+waiting.length+' in attesa':'')+'</span></div>'
     +'<div class="tasks">'+TASKS.map(k=>teamTaskBtn(t.key,k,true)).join('')+'</div>'
     +(teamsViewHasCards()?'':teamSpotsRow(inSlot))
@@ -3211,9 +3556,9 @@ function teamCardHtml(t){
     const cats=[...new Set(ents.map(p=>p.cat))];
     return'<div class="card team-card"><div class="pilot-header"><div>'
       +'<div style="display:flex;gap:6px;flex-wrap:wrap">'+cats.map(c=>'<span class="pilot-cat '+catClass(c)+'">'+c+'</span>').join('')+'</div>'
-      +'<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span class="pilot-num"><i class="ic ic-team"></i></span><span class="pilot-name">'+t.name+'</span></div>'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span class="pilot-num"><i class="ic ic-team"></i></span><span class="pilot-name">'+rtEsc(t.name)+'</span></div>'
       +'<div class="pilot-team">'+ents.length+' piloti iscritti</div>'
-      +'<div class="team-nums">'+ents.map(p=>'<span class="team-num'+(pilots.some(x=>x.num===p.num)?' mine':'')+'" onclick="openPilotDetail(\''+p.num+'\')">#'+p.num+'</span>').join('')+'</div>'
+      +'<div class="team-nums">'+ents.map(p=>'<span class="team-num'+(pilots.some(x=>x.num===p.num)?' mine':'')+'" onclick="openPilotDetail('+rtJsArg(p.num)+')">#'+rtEsc(p.num)+'</span>').join('')+'</div>'
       +'</div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:7px">'
       +'<button class="pilot-edit-btn" style="color:#ef4444;border-color:#ef4444" onclick="removeTeam(\''+escAttr(t.key)+'\')"><i class="ic ic-close"></i> rimuovi</button></div></div>'
       +'<div class="tasks">'+TASKS.map(k=>teamTaskBtn(t.key,k,false)).join('')+'</div>'
@@ -3263,12 +3608,12 @@ function renderOverviewBody(){
     if(r.si!=null){const b=_ob[r.si];if(b&&b.ses&&b.id!==_ol){pre+=['<div class="session-divider ov-div">',blkLabel(b,_oc),'</div>'].join('');_ol=b.id;}}
     else if(!_ofin){pre+='<div class="session-divider ov-div">FINALI</div>';_ofin=true;}
     const cls=i===nowIdx?' now':(isToday&&i<nowIdx?' past':'');
-    const nums=r.ps.map(p=>{const st=(statuses[p.num]||{}).PISTA||'red';return'<span class="ov-n '+st+'" onclick="ovOpenPilot(\''+p.num+'\')">'+p.num+'</span>';}).join('')
+    const nums=r.ps.map(p=>{const st=(statuses[p.num]||{}).PISTA||'red';return'<span class="ov-n '+st+'" onclick="ovOpenPilot('+rtJsArg(p.num)+')">'+rtEsc(p.num)+'</span>';}).join('')
       +(r.aw.length?'<span class="ov-n" style="opacity:.5;border-style:dashed"><i class="ic ic-wait"></i>'+r.aw.length+'</span>':'')
-      +r.ts.map(({t})=>{const st=(teamStatuses[t.key]||{}).PISTA||'red';return'<span class="ov-t '+st+'" onclick="toggleTeamTask(\''+escAttr(t.key)+'\',\'PISTA\')"><i class="ic ic-team"></i> '+t.name+'</span>';}).join('');
-    return pre+'<div class="ov-row'+cls+'"><span class="ov-time">'+r.time+'</span><span class="ov-cat '+catClass(r.cat)+'">'+r.label+'<br><span style="color:var(--text4);font-size:9px">'+r.sub+'</span></span>'
+      +r.ts.map(({t})=>{const st=(teamStatuses[t.key]||{}).PISTA||'red';return'<span class="ov-t '+st+'" onclick="toggleTeamTask(\''+escAttr(t.key)+'\',\'PISTA\')"><i class="ic ic-team"></i> '+rtEsc(t.name)+'</span>';}).join('');
+    return pre+'<div class="ov-row'+cls+'"><span class="ov-time">'+r.time+'</span><span class="ov-cat '+catClass(r.cat)+'">'+rtEsc(r.label)+'<br><span style="color:var(--text4);font-size:9px">'+r.sub+'</span></span>'
       +'<div class="ov-nums">'+(nums||'<span style="font-size:10px;color:var(--text4)">—</span>')
-      +r.ps.filter(p=>String(notes[p.num]||'').trim()).map(p=>'<div class="note-txt" style="width:100%">#'+p.num+' <i class="ic ic-note"></i> '+String(notes[p.num]).replace(/</g,'&lt;')+'</div>').join('')+'</div></div>';
+      +r.ps.filter(p=>String(notes[p.num]||'').trim()).map(p=>'<div class="note-txt" style="width:100%">#'+rtEsc(p.num)+' <i class="ic ic-note"></i> '+String(notes[p.num]).replace(/</g,'&lt;')+'</div>').join('')+'</div></div>';
   }).join('');
   body.innerHTML=html||'<div class="empty-state"><p>Nessun tuo pilota o team in questa giornata</p></div>';
 }
@@ -3392,7 +3737,15 @@ window.copyAllForEditor=copyAllForEditor;
 // ══════════════════════════════════════
 // ADVANCED SEARCH — shared helpers
 // ══════════════════════════════════════
-const CATS=['KZ2','OK','OKN','OKJ','MINI GR3','MINI U10','OK-NJ'];
+/* 28/11/2026 (Andrea): nessun elenco fisso di categorie. L'ordine e' quello dei numeri di gara: prima la categoria col numero
+   piu' basso. Vale per qualsiasi gara e organizzatore. Categorie senza numeri: in fondo, per nome. */
+function catOrdine(){
+  const m=new Map();
+  const vedi=(c,n)=>{if(!c)return;const k=canonCat(c),v=parseInt(n);if(isNaN(v))return;if(!m.has(k)||v<m.get(k))m.set(k,v);};
+  Object.entries(currentEntryList||{}).forEach(x=>vedi(x[1]&&x[1].cat,x[0]));
+  (pilots||[]).forEach(p=>vedi(p&&p.cat,p&&p.num));
+  return(a,b)=>{const x=m.has(a)?m.get(a):Infinity,y=m.has(b)?m.get(b):Infinity;return x!==y?(x<y?-1:1):String(a).localeCompare(String(b));};
+}
 
 // 28/11/2026 (Andrea): con i filtri attivi (EVID foto/video, stato, reel) la lista team conta solo i piloti che passano i filtri
 function getMyTeams(){
@@ -3417,12 +3770,12 @@ function buildCatGrid(containerId,onClickFn,activeCat){
   // Solo le categorie presenti: nell'Entry list quelle della gara, in Piloti/Programma quelle dei miei piloti
   const src=containerId.indexOf('el-')===0?Object.values(currentEntryList||{}).map(e=>e&&e.cat):pilots.map(p=>p.cat);
   const seen=new Map();src.forEach(c=>{if(!c)return;const k=canonCat(c);if(!seen.has(k))seen.set(k,c);});
-  const ord=CATS.map(canonCat);
-  const list=[...seen.entries()].sort((a,b)=>{const ia=ord.indexOf(a[0]),ib=ord.indexOf(b[0]);return(ia<0?99:ia)-(ib<0?99:ib);}).map(x=>x[1]);
+  const cmp=catOrdine();
+  const list=[...seen.entries()].sort((a,b)=>cmp(a[0],b[0])).map(x=>x[1]);
   if(!list.length){el.innerHTML='<div style="font-size:12px;color:var(--text4);padding:8px">Nessuna categoria</div>';return;}
   el.innerHTML=list.map(c=>{
     const cls=catClass(c);const isActive=activeCat===c;
-    return'<button class="adv-cat-btn '+cls+(isActive?' active':'')+'" onclick="'+onClickFn+'(\''+c+'\')">'+c+'</button>';
+    return'<button class="adv-cat-btn '+cls+(isActive?' active':'')+'" onclick="'+onClickFn+'('+rtJsArg(c)+')">'+rtEsc(c)+'</button>';
   }).join('');
 }
 
@@ -3453,16 +3806,16 @@ function renderPilotTeamList(){
   // 18/11/2026 (Andrea): cercando un team che non e' tra quelli dei miei piloti (es. "akm") compaiono i team della gara con "SEGUI TEAM"
   const mineT=new Set(teams.map(([t])=>teamNorm(t)));
   const others=q.length>=2?getTeamsFromEntryList().filter(([t])=>t.toUpperCase().includes(q)&&!mineT.has(teamNorm(t))):[];
-  const esc=t=>t.replace(/'/g,"\\'");
+  const esc=t=>rtJsArg(t);
   const followed=t=>teams_isFollowed(t);
   // 28/11/2026 (Andrea): i miei team non si elencano piu' qui: ci sono gia' le schede divise per team (fisarmonica) sotto.
   // Qui restano solo i team della gara da seguire, scrivendo nel filtro.
   if(pilotSearchTeam){pilotSearchTeam='';const r=document.getElementById('pilots-search-results'),l=document.getElementById('pilots-list');if(r)r.style.display='none';if(l)l.style.display='';}
   let html='';
   if(others.length)html+='<div style="padding:10px 4px 4px;font-size:10px;font-weight:800;letter-spacing:.08em;color:var(--text4)">TEAM IN GARA</div>'
-    +others.map(([t,cnt])=>'<div class="scuderia-item" style="cursor:default"><span style="flex:1">'+t+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin:0 8px">'+cnt+' piloti</span>'
+    +others.map(([t,cnt])=>'<div class="scuderia-item" style="cursor:default"><span style="flex:1">'+rtEsc(t)+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin:0 8px">'+cnt+' piloti</span>'
       +(followed(t)?'<button class="btn-add-team done" style="min-height:36px;width:auto;margin:0;padding:0 12px" onclick="setPilotsView(\'team\')">SEGUITO</button>'
-        :'<button class="btn-add-team" style="min-height:36px;width:auto;margin:0;padding:0 12px" onclick="followTeamFromSearch(\''+esc(t)+'\')">+ SEGUI TEAM</button>')+'</div>').join('');
+        :'<button class="btn-add-team" style="min-height:36px;width:auto;margin:0;padding:0 12px" onclick="followTeamFromSearch('+rtJsArg(t)+')">+ SEGUI TEAM</button>')+'</div>').join('');
   el.innerHTML=html||(q.length>=2&&!teams.length?'<div style="padding:14px;font-size:12px;color:var(--text4);text-align:center">Nessun team con questo nome nella gara</div>':'');
   el.style.display=el.innerHTML?'':'none';
   // 28/11: scrivendo nel filtro team si aggiornano anche le schede divise per team
@@ -3515,7 +3868,7 @@ function renderPilotSearchResults(){
   if(pilotSearchMode==='team'&&pilotSearchTeam){
     const has=teams_isFollowed(pilotSearchTeam);
     html=(has?'<button class="btn-add-team done" onclick="setPilotsView(\'team\')"><i class="ic ic-star"></i> TEAM GIÀ SEGUITO — APRI TEAM</button>'
-      :'<button class="btn-add-team" onclick="addTeam(\''+pilotSearchTeam.replace(/'/g,"\\'")+'\')"><i class="ic ic-plus"></i> AGGIUNGI TEAM</button>')+html;
+      :'<button class="btn-add-team" onclick="addTeam('+rtJsArg(pilotSearchTeam)+')"><i class="ic ic-plus"></i> AGGIUNGI TEAM</button>')+html;
   }
   if(myP.length){html+='<div class="search-group-label" style="color:#22c55e"><i class="ic ic-star"></i> I MIEI PILOTI ('+myP.length+')</div>';myP.forEach(m=>{html+=searchResultItem(m);});}
   if(others.length){html+='<div class="search-group-label">TUTTI GLI ALTRI ('+others.length+')</div>';others.forEach(m=>{html+=searchResultItem(m);});}
@@ -3548,8 +3901,8 @@ function renderProgTeamList(){
   const teams=getMyTeams().filter(([t])=>t.toUpperCase().includes(q));
   const el=document.getElementById('prog-team-list');if(!el)return;
   if(!teams.length){el.innerHTML='<div style="padding:14px;font-size:12px;color:var(--text4);text-align:center">Nessun team</div>';return;}
-  el.innerHTML=teams.map(([t,cnt])=>'<div class="scuderia-item'+(progSearchTeam===t?' selected':'')+'" onclick="selectProgTeam(\''+t.replace(/'/g,"\\'")+'\')">'
-    +'<span style="flex:1">'+t+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin-left:8px">'+cnt+'</span></div>').join('');
+  el.innerHTML=teams.map(([t,cnt])=>'<div class="scuderia-item'+(progSearchTeam===t?' selected':'')+'" onclick="selectProgTeam('+rtJsArg(t)+')">'
+    +'<span style="flex:1">'+rtEsc(t)+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin-left:8px">'+cnt+'</span></div>').join('');
 }
 window.renderProgTeamList=renderProgTeamList;
 
@@ -3608,14 +3961,14 @@ function buildProgResultsHtml(fakePilots){
     if(!ps.length)return;
     html+='<div class="card" style="margin-bottom:8px"><div class="slot-header">'
       +'<span class="slot-time">'+slot.time+'</span>'
-      +'<span class="slot-label '+catClass(slot.cat)+'">'+slot.label+'</span>'
+      +'<span class="slot-label '+catClass(slot.cat)+'">'+rtEsc(slot.label)+'</span>'
       +'<span class="slot-type">'+slotFilterLabel(slot)+'</span></div><div style="margin-top:8px">';
     ps.forEach(p=>{
       const isMine=!!pilots.find(x=>x.num===p.num);
       html+='<div class="card-inner" style="'+(isMine?'border-color:#22c55e':'')+'"><div style="display:flex;align-items:center;gap:6px">'
-        +'<span class="inner-num" style="'+(isMine?'color:#22c55e':'')+'">#'+p.num+'</span>'
-        +'<span class="inner-name">'+p.name+(isMine?' <span style="font-size:9px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i></span>':'')+'</span>'
-        +'<span class="inner-team-big">'+p.team+'</span></div>'+noteLine(p.num)+'</div>';
+        +'<span class="inner-num" style="'+(isMine?'color:#22c55e':'')+'">#'+rtEsc(p.num)+'</span>'
+        +'<span class="inner-name">'+rtEsc(p.name)+(isMine?' <span style="font-size:9px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i></span>':'')+'</span>'
+        +'<span class="inner-team-big">'+rtEsc(p.team)+'</span></div>'+noteLine(p.num)+'</div>';
     });
     html+='</div></div>';
   });
@@ -3646,8 +3999,8 @@ function renderElTeamList(){
   const teams=getTeamsFromEntryList().filter(([t])=>t.toUpperCase().includes(q));
   const el=document.getElementById('el-team-list');if(!el)return;
   if(!teams.length){el.innerHTML='<div style="padding:14px;font-size:12px;color:var(--text4);text-align:center">Nessun team</div>';return;}
-  el.innerHTML=teams.map(([t,cnt])=>'<div class="scuderia-item'+(elSearchTeam===t?' selected':'')+'" onclick="selectElTeam(\''+t.replace(/'/g,"\\'")+'\')">'
-    +'<span style="flex:1">'+t+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin-left:8px">'+cnt+'</span></div>').join('');
+  el.innerHTML=teams.map(([t,cnt])=>'<div class="scuderia-item'+(elSearchTeam===t?' selected':'')+'" onclick="selectElTeam('+rtJsArg(t)+')">'
+    +'<span style="flex:1">'+rtEsc(t)+'</span><span style="font-size:10px;color:var(--text4);font-weight:700;margin-left:8px">'+cnt+'</span></div>').join('');
 }
 window.renderElTeamList=renderElTeamList;
 
@@ -3729,12 +4082,12 @@ function renderEntryList(){
   Object.entries(groups).forEach(([cat,members])=>{
     const catCls=catClass(cat);
     html+='<div style="font-size:14px;font-weight:900;letter-spacing:2px;padding:14px 0 6px;border-top:1px solid var(--border);margin-top:6px">'
-      +'<span class="'+catCls+'">'+cat+'</span>'
+      +'<span class="'+catCls+'">'+rtEsc(cat)+'</span>'
       +' <span style="font-size:11px;font-weight:600;color:var(--text4)">'+members.length+'</span></div>';
     members.forEach(p=>{
       const isMine=!!pilots.find(x=>x.num===p.num);
-      html+='<div class="entry-item'+(isMine?' is-mine':'')+'" onclick="openPilotDetail(\''+p.num+'\')">'
-        +'<span class="entry-num" style="'+(isMine?'color:#22c55e':'')+'">#'+p.num+'</span>'
+      html+='<div class="entry-item'+(isMine?' is-mine':'')+'" onclick="openPilotDetail('+rtJsArg(p.num)+')">'
+        +'<span class="entry-num" style="'+(isMine?'color:#22c55e':'')+'">#'+rtEsc(p.num)+'</span>'
         +'<div style="flex:1;min-width:0">'
         +'<div class="entry-name">'+(p.lastName||'')+' '+(p.firstName||'')+(isMine?' <span style="font-size:9px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i> TUO</span>':'')+mediaChip({num:p.num})+'</div>'
         +'<div class="entry-team">'+( p.team||'')+(p.source==='ocr'?' <span title="Letto dal PDF scansionato: verra\' sostituito dai dati ufficiali" style="font-size:9px;font-weight:800;color:#facc15;border:1px dashed #facc15;border-radius:4px;padding:0 5px">DA CONFERMARE</span>':'')+'</div>'+noteLine(p.num)+'</div>'
@@ -3787,25 +4140,25 @@ function renderPilots(){
     +'<div class="pilot-header">'
     +'<div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1">'
     +'<span class="pilot-index">'+(i+1)+'.</span><div style="min-width:0">'
-    +'<div class="pilot-cat '+catClass(p.cat)+'">'+p.cat+(isElim?' <span style="color:#ef4444;font-size:9px">ELIMINATO</span>':'')+'</div>'
+    +'<div class="pilot-cat '+catClass(p.cat)+'">'+rtEsc(p.cat)+(isElim?' <span style="color:#ef4444;font-size:9px">ELIMINATO</span>':'')+'</div>'
     /* 22/11/2026 (Andrea): riga del nome a capo se non ci sta (con reel e contatore la colonna di destra usciva dallo schermo) */
     +'<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:3px">'
-    +'<span class="pilot-num">#'+p.num+'</span>'+riskTri(p.num)
-    +'<span class="pilot-name">'+p.name+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)+'</div>'
-    +'<div class="pilot-team">'+p.team+'</div></div></div>'
+    +'<span class="pilot-num">#'+rtEsc(p.num)+'</span>'+riskTri(p.num)
+    +'<span class="pilot-name">'+rtEsc(p.name)+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)+'</div>'
+    +'<div class="pilot-team">'+rtEsc(p.team)+'</div></div></div>'
     +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex-shrink:0">'
     +(hl.length?'<div class="hl-badges">'+hl.map(function(h){return'<span class="hl-badge hl-'+h+'">'+(hlLabels[h]||h)+'</span>';}).join('')+'</div>':'')
     +'<span class="parity-badge">'+p.parity+'</span>'
     +'<span class="group-badge '+(pilotHasGroupData(p)?'set':'')+'">'
-    +(p.heats&&p.heats.length?heatsLabel(heatsForGroup(p.heats,((currentEntryList&&currentEntryList[p.num]||{}).group)||p.group)):(p.group?'GRP '+p.group:'GRP ?'))
+    +(pHeats(p).length?heatsLabel(heatsForGroup(pHeats(p),((currentEntryList&&currentEntryList[p.num]||{}).group)||p.group)):(p.group?'GRP '+p.group:'GRP ?'))
     +'</span>'
-    +'<button class="pilot-edit-btn" onclick="openEditPilot(\''+p.num+'\')"><i class="ic ic-note"></i> modifica</button>'
-    +'<button class="pilot-edit-btn" style="color:#ef4444;border-color:#ef4444" onclick="deletePilot(\''+p.num+'\')"><i class="ic ic-close"></i> rimuovi</button>'
+    +'<button class="pilot-edit-btn" onclick="openEditPilot('+rtJsArg(p.num)+')"><i class="ic ic-note"></i> modifica</button>'
+    +'<button class="pilot-edit-btn" style="color:#ef4444;border-color:#ef4444" onclick="deletePilot('+rtJsArg(p.num)+')"><i class="ic ic-close"></i> rimuovi</button>'
     +'</div></div>'
     +'<div class="tasks">'+TASKS.map(t=>taskBtn(p.num,t,false,isElim)).join('')+spotPill(p.num)+'</div>'
     +reelRowHtml(p)+fotoRowHtml(p,true)
     +'<div class="note-wrap"><span class="note-label">Note</span>'
-    +'<textarea class="note-area" id="note-'+p.num+'" placeholder="Aggiungi una nota..." onblur="saveNote(\''+p.num+'\')">'+(notes[p.num]||'')+'</textarea></div></div>';
+    +'<textarea class="note-area" id="note-'+rtEsc(p.num)+'" placeholder="Aggiungi una nota..." onblur="saveNote('+rtJsArg(p.num)+')">'+rtEsc(notes[p.num]||'')+'</textarea></div></div>';
   };
   if(!_grp){el.innerHTML=counter+_list.map(_card).join('')+missingDashHtml();}
   else{
@@ -3986,11 +4339,19 @@ function awardsStrip(day){
    Solo finche' la lista ufficiale della Finale della categoria non e' uscita; mai per eliminati o gia' in finale.
    Stima (riskPct), calcolata al massimo ogni 30 s. */
 let _rmCache={at:0,map:null};
+/* 29/11/2026 (Andrea: "se uno non arriva in finale gli esce Gara 1/? o 1/1?"): la finale di una categoria e' DECISA quando
+   l'elenco ufficiale ha almeno un finalista (stessa regola delle schede FINALI). Prima si guardava solo fra i MIEI piloti: se
+   nessuno dei miei passava restavano tutti a "1/?", e i piloti dei team non miei ci restavano sempre. Una regola sola per tutti. */
+function finalDecided(cat){
+  const c=canonCat(cat);
+  try{if(Object.values(currentEntryList||{}).some(e=>e&&e.inFinal===true&&canonCat(e.cat)===c))return true;}catch(e){}
+  return pilots.some(p=>p&&p.inFinal===true&&canonCat(p.cat)===c);
+}
 function riskMarkMap(){
   if(_rmCache.map&&Date.now()-_rmCache.at<30000)return _rmCache.map;
   const m={};
   try{
-    const decided=new Set(pilots.filter(p=>p.inFinal).map(p=>canonCat(p.cat)));
+    const _fd={};const decided={has:c=>(c in _fd)?_fd[c]:(_fd[c]=finalDecided(c))};
     riskData().forEach(x=>{if(x.none||!x.cut||decided.has(canonCat(x.cat)))return;m[String(x.num)]=riskPct(x);});
   }catch(e){}
   _rmCache={at:Date.now(),map:m};return m;
@@ -4035,7 +4396,9 @@ const WX_GEO={lonato:[45.4329,10.4853],franciacorta:[45.513,9.985],cremona:[45.0
   lemans:[47.939,0.218],ala:[45.760,11.000],zuera:[41.870,-0.800],genk:[50.990,5.560],wackersdorf:[49.320,12.190]};
 let _wx={key:'',at:0,ts:null,loading:false};
 function wxGeo(){let v=null;try{v=raceVenue();}catch(e){}if(!v)return null;const g=v.geo||WX_GEO[v.key];
-  return g?{key:v.key,lat:Number(g.lat!=null?g.lat:g[0]),lon:Number(g.lon!=null?g.lon:g[1])}:null;}
+  if(!g)return null;const lat=Number(g.lat!=null?g.lat:g[0]),lon=Number(g.lon!=null?g.lon:g[1]);
+  // 27/11/2026 (revisione): coordinate scritte male nel database = niente richiesta (prima partiva "lat=NaN" ogni ora)
+  return isFinite(lat)&&isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{key:v.key,lat,lon}:null;}
 function wxDayDate(day){const r=(typeof races!=='undefined'&&races&&races[activeRaceId])||{};if(!r.startDate)return'';
   const N=['DOMENICA','LUNEDÌ','MARTEDÌ','MERCOLEDÌ','GIOVEDÌ','VENERDÌ','SABATO'];const z=n=>String(n).padStart(2,'0');
   const d=new Date(r.startDate+'T12:00:00'),end=new Date((r.endDate||r.startDate)+'T12:00:00');
@@ -4066,7 +4429,7 @@ function wxSummary(day){
   const date=wxDayDate(day);if(!date||!_wx.ts)return null;const z=n=>String(n).padStart(2,'0');
   const rows=_wx.ts.map(x=>{const d=new Date(x.t);return Object.assign({h:d.getHours(),ds:d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())},x);}).filter(x=>x.ds===date&&x.h+(x.n||1)>7&&x.h<19);
   if(!rows.length)return null;
-  const T=rows.map(x=>x.T).filter(v=>v!=null),W=rows.map(x=>x.W).filter(v=>v!=null);
+  const T=rows.map(x=>x.T).filter(v=>v!=null&&isFinite(v)),W=rows.map(x=>x.W).filter(v=>v!=null);
   // ore di pioggia (07-19): almeno 0,2 mm nell'ora; con dati a 6 ore, la fascia intera se >= 1 mm
   const wet=new Set();rows.forEach(x=>{if(x.p==null)return;if(x.n===1&&x.p>=0.2)wet.add(x.h);if(x.n===6&&x.p>=1)for(let k=x.h;k<x.h+6;k++)if(k>=7&&k<19)wet.add(k);});
   // 19/11/2026 (Andrea): mattina (7-13) e pomeriggio (13-19) separati, ognuno con la sua icona, cosi' si capisce a colpo d'occhio
@@ -4088,7 +4451,7 @@ function wxSummary(day){
   let wr0=null;rows.forEach(x=>{if(x.W!=null&&(!wr0||x.W>wr0.W))wr0=x;});
   const G=rows.map(x=>x.G).filter(v=>v!=null);
   const wind=wr0?Math.round(wr0.W*3.6):null,gust=G.length?Math.round(Math.max.apply(null,G)*3.6):null;
-  return{tmin:Math.round(Math.min.apply(null,T)),tmax:Math.round(Math.max.apply(null,T)),wind,gust:gust!=null&&wind!=null&&gust>=wind+10?gust:null,
+  return{tmin:T.length?Math.round(Math.min.apply(null,T)):null,tmax:T.length?Math.round(Math.max.apply(null,T)):null,wind,gust:gust!=null&&wind!=null&&gust>=wind+10?gust:null,
     wdir:wr0&&wr0.D!=null?wxDir(wr0.D):'',wtxt:wind!=null?wxWindAdj(wind):'',am:half(7,13),pm:half(13,19),coarse:rows.some(x=>x.n===6)};
 }
 /* 19/11/2026 (Andrea): set di icone proprie (niente emoji) che segue il tempo previsto ora per ora:
@@ -4143,7 +4506,7 @@ function wxRender(){
     +'<span style="font-weight:900;color:'+(h.wet?'#60a5fa':'var(--text)')+'">'+h.txt+'</span>'
     +(h.det?'<span style="color:var(--text3);font-size:11px;margin-left:4px">('+h.det+')</span>':'')+'</span>':'';
   el.innerHTML='<div style="display:flex;flex-wrap:wrap;align-items:center;row-gap:4px">'+seg('MATTINA',s.am)+seg('POMERIGGIO',s.pm)
-    +'<span style="white-space:nowrap;color:var(--text3)">'+s.tmin+'–'+s.tmax+'°'+(s.wind!=null?' · vento '+s.wtxt+' '+s.wind+' km/h'+(s.wdir?' da '+s.wdir:'')+(s.gust?', raffiche '+s.gust:''):'')
+    +'<span style="white-space:nowrap;color:var(--text3)">'+(s.tmin!=null?s.tmin+'–'+s.tmax+'°':'')+(s.wind!=null?(s.tmin!=null?' · ':'')+'vento '+s.wtxt+' '+s.wind+' km/h'+(s.wdir?' da '+s.wdir:'')+(s.gust?', raffiche '+s.gust:''):'')
     +' <span style="color:var(--text4);font-weight:600;font-size:10px">'+(s.coarse?'(a fasce di 6 ore, indicativo)':'(indicativo)')+'</span></span></div>';
   el.style.display='';
 }
@@ -4204,7 +4567,7 @@ function lunchHtml(slotsArr,idx,ov){
 function renderSchedule(){
   try{wxLoad();wxRender();}catch(e){}
   const dt=document.getElementById('day-tabs');
-  dt.innerHTML=currentDays.map(d=>'<button class="day-tab '+(d===activeDay?'active':'')+'" onclick="setDay(\''+d+'\')">'+d+'</button>').join('');
+  dt.innerHTML=currentDays.map(d=>'<button class="day-tab '+(d===activeDay?'active':'')+'" onclick="setDay('+rtJsArg(d)+')">'+rtEsc(d)+'</button>').join('');
   const el=document.getElementById('schedule-content');
   if(!initialized){el.innerHTML='<div class="loading">Caricamento…</div>';return;}
   if(!currentDays.length){el.innerHTML='<div class="empty-state"><p>Nessun programma caricato.<br>Vai in GARE → Impostazioni per caricare il programma.</p></div>';return;}
@@ -4253,12 +4616,14 @@ function renderSchedule(){
     x.waiting.forEach(p=>{const n=String(p.num);if(_mineSet.has(n))return;_tCat[n]=p.cat;const u=(_unc[n]=_unc[n]||{});const k=[_sess,sl.type].join('|');if(!(k in u))u[k]=i;});
   });});
   const _lastDay=activeDay===currentDays[currentDays.length-1]&&currentFinals.length;
+  let _mout=new Set();if(_lastDay){try{_mout=riskOutSet(Object.keys(_tCat));}catch(e){}}
+  const _fdm={};const _fdec=cat=>{const c=canonCat(cat);return (c in _fdm)?_fdm[c]:(_fdm[c]=finalDecided(c));};
   if(_lastDay){Object.keys(_tCat).forEach(n=>{const e=(currentEntryList||{})[n]||{};if(e.eliminated)return;
     if(!currentFinals.find(x=>canonCat(x.cat)===canonCat(_tCat[n])))return;
-    if(e.inFinal)_finIn[n]=1;else{const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
+    if(e.inFinal)_finIn[n]=1;else if(!_fdec(_tCat[n])&&!_mout.has(String(n))){const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
   if(_lastDay){pilots.forEach(p=>{if(p.eliminated)return;const f=currentFinals.find(x=>canonCat(x.cat)===canonCat(p.cat));if(!f)return;
-    const decided=pilots.some(q=>canonCat(q.cat)===canonCat(p.cat)&&q.inFinal);
-    if(p.inFinal)_finIn[p.num]=1;else if(!decided){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
+    const decided=_fdec(p.cat);
+    if(p.inFinal||((currentEntryList||{})[p.num]||{}).inFinal===true)_finIn[p.num]=1;else if(!decided&&!_mout.has(String(p.num))){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
   const runLabel=(num,i)=>{const l=_runs[num]||[];const u=Object.values(_unc[num]||{});
     const fin=_finIn[num]?1:0;const tot=l.length+fin;const unk=u.length>0;
     const k=i>=1e6?l.length+1:l.indexOf(i)+1;if(i<1e6&&!k)return'';
@@ -4285,7 +4650,7 @@ function renderSchedule(){
       html+='<div class="card'+(isNow?' slot-now':'')+'" style="opacity:.35;padding:10px 14px" '+(isNow?'id="slot-now"':'')+'>'
         +'<div style="display:flex;align-items:center;gap:8px">'
         +'<span style="font-size:13px;font-weight:900;color:var(--text4)">'+slot.time+'</span>'
-        +'<span class="'+catClass(slot.cat)+'" style="font-size:10px;font-weight:800">'+slot.label+'</span>'
+        +'<span class="'+catClass(slot.cat)+'" style="font-size:10px;font-weight:800">'+rtEsc(slot.label)+'</span>'
         +'<span style="font-size:9px;color:#fbbf24;font-weight:700;margin-left:auto;letter-spacing:1px"><i class="ic ic-wait"></i> ATTESA '+typeLabel.toUpperCase()+'</span>'
         +'</div>'+remLine(slot)+'</div>';
       return;
@@ -4296,7 +4661,7 @@ function renderSchedule(){
     if(!ps.length&&!tHtml){
       html+='<div class="card'+(isNow?' slot-now':'')+'" style="opacity:.45" '+(isNow?'id="slot-now"':'')+'><div class="slot-header">'
         +'<span class="slot-time">'+slot.time+'</span>'+(isNow?'<span class="now-badge">ORA</span>':'')
-        +'<span class="slot-label '+catClass(slot.cat)+'">'+slot.label+'</span>'
+        +'<span class="slot-label '+catClass(slot.cat)+'">'+rtEsc(slot.label)+'</span>'
         +'<span class="slot-type">'+slotFilterLabel(slot)+'</span>'+slotDur(slot)+'</div>'+remLine(slot)
         +'<div style="font-size:11px;font-weight:700;color:var(--text4);padding:2px 0">— NESSUNO —</div></div>';
       return;
@@ -4305,11 +4670,11 @@ function renderSchedule(){
     // Has pilots — show them, plus warning if some are still awaiting
     html+='<div class="card'+(isNow?' slot-now':'')+'" '+(isNow?'id="slot-now"':'')+'><div class="slot-header">'
       +'<span class="slot-time">'+slot.time+'</span>'+(isNow?'<span class="now-badge">ORA</span>':'')
-      +'<span class="slot-label '+catClass(slot.cat)+'">'+slot.label+'</span>'
+      +'<span class="slot-label '+catClass(slot.cat)+'">'+rtEsc(slot.label)+'</span>'
       +'<span class="slot-type">'+slotFilterLabel(slot)+'</span>'+slotDur(slot)+'</div>'
       +remLine(slot)
-      +(awaiting.length?'<div style="font-size:9px;color:#fbbf24;font-weight:600;margin-top:4px"><i class="ic ic-wait"></i> '+awaiting.map(p=>'#'+p.num).join(' ')+' in attesa</div>':'')
-      +(()=>{const ab=pilotsAbsentSerie(slot);return ab.length?'<div style="font-size:9px;color:#9ca3af;font-weight:600;margin-top:4px"><i class="ic ic-close"></i> '+ab.map(p=>'#'+p.num).join(' ')+' non in gara</div>':'';})()
+      +(awaiting.length?'<div style="font-size:9px;color:#fbbf24;font-weight:600;margin-top:4px"><i class="ic ic-wait"></i> '+awaiting.map(p=>'#'+rtEsc(p.num)).join(' ')+' in attesa</div>':'')
+      +(()=>{const ab=pilotsAbsentSerie(slot);return ab.length?'<div style="font-size:9px;color:#9ca3af;font-weight:600;margin-top:4px"><i class="ic ic-close"></i> '+ab.map(p=>'#'+rtEsc(p.num)).join(' ')+' non in gara</div>':'';})()
       +'<div style="margin-top:8px">';
     const _items=[]; // 15/11 (Andrea): raccolti per poter raggruppare i piloti dello stesso team
     ps.forEach(p=>{
@@ -4339,7 +4704,7 @@ function renderSchedule(){
       const _poss=!finalists.length;const _rm=_poss?riskMarkMap():{};
       const ps=finalists.length?finalists:allCat.filter(p=>!p.eliminated).sort((a,b)=>((_rm[String(a.num)]??50)-(_rm[String(b.num)]??50))||((parseInt(a.num)||0)-(parseInt(b.num)||0)));
       const _fNow=_finalNowKey===(f.label+'|'+f.time);
-      html+='<div class="final-card'+(_fNow?' slot-now':'')+'"'+(_fNow?' id="slot-now"':'')+'><div class="final-title"><i class="ic ic-trophy"></i> '+f.label+(_fNow?' <span class="now-badge">ORA</span>':'')+'</div>'
+      html+='<div class="final-card'+(_fNow?' slot-now':'')+'"'+(_fNow?' id="slot-now"':'')+'><div class="final-title"><i class="ic ic-trophy"></i> '+rtEsc(f.label)+(_fNow?' <span class="now-badge">ORA</span>':'')+'</div>'
         +'<div class="final-row"><span>Partenza</span><span class="final-time">'+f.time+'</span></div>'
         +(slotDurText(f)?'<div class="final-row"><span>Durata</span><span class="final-time">'+slotDurText(f)+'</span></div>':'');
       if(!ps.length)html+='<div style="font-size:12px;color:var(--text4);padding:8px 2px 2px">Nessun tuo pilota in questa finale</div>';
@@ -4379,10 +4744,10 @@ function renderSchedule(){
     html+='<button onclick="toggleEliminati()" style="width:100%;text-align:left;background:none;border:none;color:var(--text3);font-family:inherit;font-size:12px;font-weight:700;letter-spacing:.5px;cursor:pointer;padding:4px 2px">'+(showEliminati?'\u25bc':'\u25b6')+' '+_elim.length+' piloti fuori dai giochi</button>';
     if(showEliminati){
       _elim.slice().sort((a,b)=>parseInt(a.num)-parseInt(b.num)).forEach(p=>{
-        html+='<div class="card-inner" style="opacity:.55;border-style:dashed;cursor:pointer;margin-top:6px" onclick="openEditPilot(\''+p.num+'\')"><div style="display:flex;align-items:center;gap:8px">'
-          +'<span class="inner-num" style="color:var(--text4)">#'+p.num+'</span>'
-          +'<span class="inner-name">'+p.name+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)
-          +'<span class="'+catClass(p.cat)+'" style="font-size:9px;font-weight:800;margin-left:auto">'+p.cat+'</span>'
+        html+='<div class="card-inner" style="opacity:.55;border-style:dashed;cursor:pointer;margin-top:6px" onclick="openEditPilot('+rtJsArg(p.num)+')"><div style="display:flex;align-items:center;gap:8px">'
+          +'<span class="inner-num" style="color:var(--text4)">#'+rtEsc(p.num)+'</span>'
+          +'<span class="inner-name">'+rtEsc(p.name)+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)
+          +'<span class="'+catClass(p.cat)+'" style="font-size:9px;font-weight:800;margin-left:auto">'+rtEsc(p.cat)+'</span>'
           +'</div>'+noteLine(p.num)+'</div>';
       });
     }
@@ -4403,7 +4768,15 @@ function renderSchedule(){
     html+='<div class="miss-chips" style="display:flex;gap:6px;flex-wrap:wrap">'+chips+'</div>';
     html+='<div style="font-size:10px;color:var(--text4);text-align:center;padding:6px 0 2px">verde = completati sui '+tot+' tuoi piloti</div>';
   }
-  el.innerHTML=awardsStrip(activeDay)+partitoBar(slotsArr,currentIdx,_ds)+(html||'<div class="empty-state"><p>Nessun tuo pilota in questa giornata</p></div>');
+  /* 29/11/2026 (Andrea: "ho scorso velocemente il programma e ha fatto fatica a renderizzarsi"): se il Programma da disegnare
+     e' identico a quello gia' a schermo la pagina non si tocca. Prima ogni novita' del live rifaceva tutte le schede anche quando
+     non cambiava niente (misurato: 1 ridisegno su 1 identico), e il telefono doveva ridipingere tutto mentre si scorreva.
+     Si salta solo se sono uguali SIA il testo da disegnare SIA quello che c'e' davvero a schermo (se qualcuno ha toccato la
+     pagina nel frattempo si ridisegna come prima). */
+  const _h=awardsStrip(activeDay)+partitoBar(slotsArr,currentIdx,_ds)+(html||'<div class="empty-state"><p>Nessun tuo pilota in questa giornata</p></div>');
+  let _same=false;try{_same=el._rtSrc===_h&&el._rtDom!=null&&el.innerHTML===el._rtDom;}catch(e){}
+  if(!_same){el.innerHTML=_h;el._rtSrc=_h;try{el._rtDom=el.innerHTML;}catch(e){el._rtDom=null;}}
+  else window._rtProgSkip=(window._rtProgSkip||0)+1;
   const fab=document.getElementById('fab-now');if(fab)fab.classList.add('visible');
   const fabTop=document.getElementById('fab-top');if(fabTop)fabTop.classList.add('visible');
   const fabBot=document.getElementById('fab-bottom');if(fabBot)fabBot.classList.add('visible');
@@ -4411,7 +4784,7 @@ function renderSchedule(){
      (prima veniva persa su un render a dati vuoti e il Programma restava in un punto a caso) */
   if(scheduleNeedsScroll&&document.getElementById('slot-now')){
     scheduleNeedsScroll=false;
-    setTimeout(()=>{const nowEl=document.getElementById('slot-now');if(nowEl)nowEl.scrollIntoView({behavior:'smooth',block:'center'});},150);
+    setTimeout(()=>{const nowEl=document.getElementById('slot-now');if(nowEl)rtScrollCenter(nowEl);},150);
   }
   else if(scheduleNeedsScroll&&_ds!=='today'){ // giornata senza ORA: si parte dalla cima
     scheduleNeedsScroll=false;
@@ -4437,7 +4810,10 @@ window.setDay=setDay;
 
 function scrollToNow(){
   const nowEl=document.getElementById('slot-now');
-  if(nowEl){nowEl.scrollIntoView({behavior:'smooth',block:'center'});return;}
+  /* 29/11/2026 (Andrea, prova online: "il tasto ORA riporta a 'ora' di scatto"): al tocco si torna con l'animazione, come
+     nell'app vera; se la pagina cambia altezza mentre scorre e non arriva al centro, si corregge (sempre animato, max 2 volte). */
+  if(nowEl){let n=0;const go=()=>{try{nowEl.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){return;}
+      setTimeout(()=>{const q=nowEl.getBoundingClientRect();if(Math.abs((q.top+q.bottom)/2-innerHeight/2)>60&&++n<3)go();},900);};go();return;}
   const sc=document.getElementById('schedule-content');
   if(sc){sc.scrollIntoView({behavior:'smooth',block:'start'});}
   else{window.scrollTo({top:0,behavior:'smooth'});}
@@ -4471,7 +4847,7 @@ function updateProgTicker(slotsArr,currentIdx){
       +'<b style="color:var(--amber);font-weight:900">'+sl.time+'</b>'
       +'<span style="color:var(--text3);font-weight:700">'+(sl.label||sl.cat)+'</span>'
       +'<span style="color:var(--text4);font-weight:700;font-size:9px">'+when+'</span>'
-      +'<span style="color:var(--text);font-weight:800;font-variant-numeric:tabular-nums">'+mine.map(p=>'#'+p.num).join(' ')+'</span>'
+      +'<span style="color:var(--text);font-weight:800;font-variant-numeric:tabular-nums">'+mine.map(p=>'#'+rtEsc(p.num)).join(' ')+'</span>'
       +'</span>');
   }
   if(!items.length){wrap.style.display='none';if(_tickTimer){clearInterval(_tickTimer);_tickTimer=null;}return;}
@@ -4539,7 +4915,15 @@ startScheduleAutoRefresh();
 // la abbina allo slot del programma e propone (o applica, se AUTO) il ritardo.
 // ══════════════════════════════════════
 let apexWs=null,apexWsKey='',apexState={cat:'',sess:'',start:'',red:'',at:0},apexRetry=null;
-let apexSeen=new Set(),apexIgnore=new Set();
+/* 27/11/2026 (revisione, stesso difetto trovato nel server col banco di prova): prima si scartavano tutti gli orari visti in
+   qualsiasi messaggio precedente (anche di altri giorni e della fotografia vecchia del live). Ora si scarta solo cio' che non e'
+   dopo la partenza della sessione precedente di oggi. */
+let apexSeen=new Set(),apexIgnore=new Set(),apexPrevStart=null;
+function apexDayKey(){try{return new Date().toLocaleDateString('en-CA',{timeZone:((races[activeRaceId]||{}).liveWin||{}).tz||'Europe/Rome'});}catch(e){return new Date().toDateString();}}
+/* sessione nuova (cambia categoria O nome della sessione: le finali hanno tutte lo stesso nome "FINAL") */
+function apexNewSession(){if(apexState.sess&&apexState.start)apexEvaluate('change');
+  if(apexState.start&&!apexState.startOld)apexPrevStart={day:apexDayKey(),min:slotMins(apexState.start.replace(':','.'))};
+  apexFinished='';clearTimeout(apexEvalT);apexState.start='';apexState.startOld=false;apexState.red='';}
 let apexAuto=true;
 let apexLastApplied='';
 /* 15/11/2026 (Andrea): EVENTO TEST per la demo. La gara con demo:true non usa Apex: il live arriva dal database
@@ -4594,7 +4978,7 @@ function apexConnect(){
   if(name==='demo'){
     const key='demo:'+activeRaceId;if(key===apexWsKey&&demoLiveUnsub)return;
     try{if(apexWs)apexWs.close();}catch(e){}apexWs=null;try{if(demoLiveUnsub)demoLiveUnsub();}catch(e){}
-    apexWsKey=key;apexState={cat:'',sess:'',start:'',red:'',at:0};apexNext=null;apexSeen=new Set();apexIgnore=new Set();demoLiveSeq=null;
+    apexWsKey=key;apexState={cat:'',sess:'',start:'',red:'',at:0};apexNext=null;apexSeen=new Set();apexIgnore=new Set();apexPrevStart=null;demoLiveSeq=null;
     const r=ref(db,'races/'+activeRaceId+'/demoLive');
     onValue(r,snap=>{const v=snap.val();if(!v||!v.frame||v.seq===demoLiveSeq)return;demoLiveSeq=v.seq;try{apexParse(String(v.frame));}catch(e){console.warn('demo live',e);}});
     demoLiveUnsub=()=>{try{off(r);}catch(e){}demoLiveUnsub=null;};
@@ -4606,7 +4990,7 @@ function apexConnect(){
   if(key===apexWsKey&&((apexWs&&apexWs.readyState<=1)||apexPollKey===key||relayKey===key))return;
   try{if(relayOff)relayOff();}catch(e){}
   try{if(apexWs)apexWs.close();}catch(e){}
-  apexWs=null;apexWsKey=key;apexState={cat:'',sess:'',start:'',red:'',at:0};apexNext=null;apexSeen=new Set();apexIgnore=new Set();
+  apexWs=null;apexWsKey=key;apexState={cat:'',sess:'',start:'',red:'',at:0};apexNext=null;apexSeen=new Set();apexIgnore=new Set();apexPrevStart=null;
   if(!key){renderApexDelay();return;}
   // 27/11/2026 (nuova architettura, solo prova): il live arriva dal NOSTRO server (una sola lettura della fonte per tutti),
   // passato dal database. Se il nostro server tace per 45 s si torna da soli alla fonte; il server si riprova dopo 5 min.
@@ -4628,35 +5012,60 @@ let apexPollKey='';
 const RELAY_ON=/kart_staging/.test(location.pathname)||/[?&]relay=1/.test(location.search);
 let relayKey='',relayOff=null;const relayDown={};
 function relayStart(key){
-  relayKey=key;const base=_fbDb.ref('liveRelay/'+key.replace(/[^a-z0-9]/gi,'_'));let childRef=null,seq=null,lastAt=0;const t0=Date.now();
+  /* 28/11/2026 (Fable, notte): "server vivo" non si decide piu' confrontando l'ora del telefono con l'ora scritta dal server (bastava
+     un orologio avanti di un minuto, del telefono o del PC, per dare il nostro server sempre per fermo; indietro, per accorgersene tardi).
+     Conta solo che il battito CAMBI: l'ultimo cambio visto, con l'orologio del telefono e basta. Il primo valore letto puo' essere
+     vecchio e non conta. Al ritorno dal secondo piano l'attesa riparte: prima il controllo scattava prima che il database si ricollegasse. */
+  relayKey=key;const base=_fbDb.ref('liveRelay/'+key.replace(/[^a-z0-9]/gi,'_'));let childRef=null,seq=null,lastAt=null,atSeen=0,t0=Date.now();
+  const sveglia=()=>{if(!document.hidden)t0=Date.now();};document.addEventListener('visibilitychange',sveglia);
   const pad=n=>String(n).padStart(9,'0');
-  const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}};
-  const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();
-    try{apexParse(String(v.text||''));}catch(e){console.warn('relay init',e);}alive();
-    childRef=base.child('d').orderByKey().startAfter(pad(seq));
-    childRef.on('child_added',s=>{try{apexParse(String(s.val()||''));}catch(e){console.warn('relay',e);}alive();});};
-  const onAt=s=>{lastAt=+s.val()||0;};
+  const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}
+    if(!window._rtLiveT){window._rtLiveT=Math.round(performance.now());try{dlog('Live collegato '+(window._rtLiveT/1000).toFixed(1)+' s dopo l\'apertura','ok');}catch(e){}}};
+  /* 29/11/2026 (Andrea, prova online: "da chiusa mi dava giro 0/10 con timer 00:00 per 5 secondi e poi ARRIVO"): la fotografia
+     del nostro server puo' essere vecchia di minuti (misurato: 14 minuti, "Lap 0/10", con 301 novita' dietro). Prima si mostrava
+     subito la fotografia vecchia e poi le novita' una alla volta. Ora si leggono fotografia + novita' arretrate in un colpo solo
+     e si disegna una volta sola, gia' allo stato di adesso; poi si ascoltano solo le novita' successive. */
+  const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();childRef=null;
+    const mySeq=seq;
+    const start=(txt,last)=>{if(relayKey!==key||seq!==mySeq)return;
+      try{apexParse(txt);}catch(e){console.warn('relay init',e);}alive();
+      childRef=base.child('d').orderByKey().startAfter(last);
+      childRef.on('child_added',s=>{try{apexParse(String(s.val()||''));}catch(e){console.warn('relay',e);}alive();});};
+    base.child('d').orderByKey().startAfter(pad(mySeq)).once('value').then(s=>{
+      let txt=String(v.text||''),last=pad(mySeq),n=0;s.forEach(c=>{txt+='\n'+String(c.val()||'');last=c.key;n++;});
+      window._rtLiveBack=n;start(txt,last);
+    }).catch(e=>{console.warn('relay arretrati',e);start(String(v.text||''),pad(mySeq));});};
+  const onAt=s=>{const v=+s.val()||0;if(lastAt===null){lastAt=v;return;}if(v!==lastAt){lastAt=v;atSeen=Date.now();}};
   base.child('init').on('value',onInit);base.child('at').on('value',onAt);
   const wd=setInterval(()=>{if(relayKey!==key){clearInterval(wd);return;}
-    if(Date.now()-t0>20000&&Date.now()-lastAt>45000){console.warn('live dal nostro server fermo: torno alla fonte');relayDown[key]=Date.now();try{relayOff();}catch(e){}apexWsKey='';apexConnect();}},10000);
-  relayOff=()=>{try{base.child('init').off('value',onInit);base.child('at').off('value',onAt);if(childRef)childRef.off();}catch(e){}clearInterval(wd);relayKey='';relayOff=null;};
+    if(Date.now()-t0>20000&&Date.now()-atSeen>45000){console.warn('live dal nostro server fermo: torno alla fonte');relayDown[key]=Date.now();try{relayOff();}catch(e){}apexWsKey='';apexConnect();}},10000);
+  relayOff=()=>{try{base.child('init').off('value',onInit);base.child('at').off('value',onAt);if(childRef)childRef.off();}catch(e){}clearInterval(wd);document.removeEventListener('visibilitychange',sveglia);relayKey='';relayOff=null;};
 }
 function apexPollStart(key,port){
   if(apexPollKey===key)return;apexPollKey=key;
   const id=Math.floor(Math.random()*1e9);let init=0,index=0,n=0,fails=0;
+  // 28/11/2026 (Fable): la richiesta ha un tempo massimo. Prima una richiesta rimasta appesa (rete del telefono, ritorno dal
+  // secondo piano) fermava il live finche' il telefono non si arrendeva. La fonte tiene la richiesta al massimo ATTESA_FONTE:
+  // oltre 8 volte tanto e' appesa, si chiude e si riparte. Al ritorno in primo piano una richiesta gia' vecchia si chiude subito.
+  const ATTESA_FONTE=1000,TEMPO_MAX=ATTESA_FONTE*8;let ctrl=null,partita=0;
+  const sveglia=()=>{if(!document.hidden&&ctrl&&Date.now()-partita>ATTESA_FONTE*3){try{ctrl.abort();}catch(e){}}};
+  document.addEventListener('visibilitychange',sveglia);
   const tick=async()=>{
-    if(apexPollKey!==key||apexWsKey!==key||!liveWindow().open){if(apexPollKey===key)apexPollKey='';return;}
+    if(apexPollKey!==key||apexWsKey!==key||!liveWindow().open){if(apexPollKey===key)apexPollKey='';document.removeEventListener('visibilitychange',sveglia);return;}
     if(document.hidden){setTimeout(tick,3000);return;}
+    let scade=null;
     try{
-      const r=await fetch('https://live-data.apex-timing.com/live-timing/commonv2/functions/live_ajax.php?version=1.0.0&init='+init+'&index='+index+'&port='+(port+4)+'&counter='+(n++)+'&duration=1000&id='+id+'&ignored=0',{cache:'no-store'});
+      ctrl=new AbortController();partita=Date.now();const c=ctrl;scade=setTimeout(()=>{try{c.abort();}catch(e){}},TEMPO_MAX);
+      const r=await fetch('https://live-data.apex-timing.com/live-timing/commonv2/functions/live_ajax.php?version=1.0.0&init='+init+'&index='+index+'&port='+(port+4)+'&counter='+(n++)+'&duration='+ATTESA_FONTE+'&id='+id+'&ignored=0',{cache:'no-store',signal:c.signal});
       const t=await r.text();const m=t.match(/^(\d+)@(\d+)@/);
       if(m){init=m[1];index=m[2];fails=0;const body=t.slice(m[0].length);
         if(body.trim()&&apexPollKey===key){const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}apexParse(body);}}
       else if(r.ok&&!t.trim())fails=0;   // risposta vuota = nessuna novita' (pista ferma)
       else fails++;
     }catch(e){fails++;}
+    finally{clearTimeout(scade);ctrl=null;}
     // dopo molti errori di fila si riprova da capo (anche il collegamento diretto)
-    if(fails>=30){apexPollKey='';apexWsKey='';setTimeout(()=>{if(!document.hidden&&liveWindow().open)apexConnect();},15000);return;}
+    if(fails>=30){document.removeEventListener('visibilitychange',sveglia);apexPollKey='';apexWsKey='';setTimeout(()=>{if(!document.hidden&&liveWindow().open)apexConnect();},15000);return;}
     setTimeout(tick,fails?3000:1000);
   };
   tick();
@@ -4681,59 +5090,17 @@ function apexEvaluate(why){
   clearTimeout(apexEvalT);
   const cat=apexCat(apexState.cat);const ss=rtPfNorm(apexState.sess);
   if(!cat||!ss||!apexState.start)return;
+  if(apexState.startOld)return;   // 27/11/2026 (revisione): sessione vecchia (fotografia del live): nessun avviso di piazzamento
   const key=activeRaceId+'|'+cat+'|'+ss+'|'+apexState.start;
   if(apexEvaluatedKey===key)return;
   if(apexGridSess!==apexState.cat+'|'+apexState.sess)return; // griglia non di questa sessione
   const snap=apexSnapshot();if(!snap.length)return;
   apexEvaluatedKey=key;
   const mine=new Map(pilots.map(p=>[String(p.num),p]));
-  // Arrivo delle manche dal live: la pillola della griglia diventa subito verde con la posizione d'arrivo.
-  // Provvisorio: il controllo dai risultati ufficiali Apex lo corregge se cambia (reclami/penalità).
-  try{
-    const mh=ss.match(/HEATS?\s+([A-H])\s*-\s*([A-H])/);
-    // solo a manche davvero conclusa: il primo deve aver fatto tutti i giri del programma (o almeno 3 se il programma non li dice).
-    // Una partenza annullata o una bandiera rossa a inizio gara NON è un arrivo (14/11: la griglia era stata salvata come arrivo).
-    let _done=false;try{const L=apexLapInfo();_done=L.led!==null&&(L.tot?(L.led>=L.tot||(L.fin&&L.led>=L.tot-1)):L.led>=3);}catch(e){}
-    // Prove pari/dispari (warm-up, libere): a fine sessione la posizione del live (ordine per miglior giro)
-    const mp=ss.match(/\b(EVEN|ODD)\b/);
-    let _pfin=why==='finish';try{if(!_pfin)_pfin=apexLapInfo().fin;}catch(e){}
-    // 19/11/2026 (Andrea): arrivo delle prove PER TURNO (PR-<giorno>-<orario del turno>), anche per i turni "All" (KZ2, OKN)
-    // e per le liste di numeri. Il turno e' quello abbinato dal live (il piu' vicino all'orario, con il ritardo).
-    if(!mh&&/WARM|FREE|PRACT/.test(ss)&&!/QUALIF/.test(ss)&&activeRaceId&&_pfin){
-      const day=typeof autoDayName==='function'?autoDayName():activeDay;let pk='',inSlot=null;
-      try{const ms=apexMatchSlot();const sl=ms&&ms.slot;if(sl&&['parity','all','list','serie'].includes(sl.type)&&sl.time){pk=['PR-',String(day).toUpperCase(),'-',String(sl.time).replace(/[.:]/g,'_')].join('');
-        if(sl.type==='list'){const f=Array.isArray(sl.filter)?sl.filter:String(sl.filter||'').split(',');inSlot=new Set(f.map(v=>String(v).trim()));}}}catch(e){}
-      if(!pk&&mp)pk=['PAR-',String(day).toUpperCase(),'-',mp[1]].join('');
-      const u={};
-      if(pk)snap.forEach(x=>{
-        if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;if(inSlot&&!inSlot.has(String(x.num)))return;
-        e.result=e.result||{};
-        if(!e.result[pk]){e.result[pk]=String(x.pos);u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+pk]=String(x.pos);}
-      });
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}
-    }
-    // Qualifiche (serie S1/S2): posizione nella serie a fine sessione
-    const mq=ss.match(/QUALIF[^S]*S\s*(\d)/);
-    if(mq&&activeRaceId&&_pfin){const qk='Q-S'+mq[1];const u={};
-      snap.forEach(x=>{if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;e.result=e.result||{};
-        if(!e.result[qk]){e.result[qk]=String(x.pos);u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+qk]=String(x.pos);}});
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}}
-    // Prefinali e finale: arrivo provvisorio dal live (il server lo sostituisce con l'ufficiale), solo a gara conclusa
-    const mpf=rtPfGroup(ss)?[0,rtPfGroup(ss)]:null,mfi=/FINAL/.test(ss)&&!/PREFINAL/.test(ss);
-    if((mpf||mfi)&&activeRaceId&&_done){const fk=mpf?'PF-'+mpf[1]:'FIN';const u={};
-      snap.forEach(x=>{if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;e.result=e.result||{};
-        const v=String(x.pos);if(ltRetOf(x.num)){e.out=e.out||{};e.out[fk]=true;u['races/'+activeRaceId+'/entryList/'+x.num+'/out/'+fk]=true;}if(!e.result[fk]){e.result[fk]=v;u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+fk]=v;}});
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}}
-    if(mh&&activeRaceId&&_done){
-      const pair=[mh[1],mh[2]].sort().join('-');const u={};
-      snap.forEach(x=>{
-        if(!x.pos||x.pos>=999)return;const e=currentEntryList[x.num];if(!e||apexCat(e.cat)!==cat)return;
-        e.result=e.result||{};
-        const v=String(x.pos);if(ltRetOf(x.num)){e.out=e.out||{};e.out[pair]=true;u['races/'+activeRaceId+'/entryList/'+x.num+'/out/'+pair]=true;}if(!e.result[pair]){e.result[pair]=v;u['races/'+activeRaceId+'/entryList/'+x.num+'/result/'+pair]=v;}
-      });
-      if(Object.keys(u).length){update(ref(db),u);if(activeTab==='programma')renderSchedule();}
-    }
-  }catch(e){console.warn('arrivi live',e);}
+  /* 28/11/2026 (Fable, solo ambiente di prova; correzione della revisione del 27/11): gli ARRIVI dal live li scrive solo il
+     server (watcher), sul turno deciso dal server. Prima li scriveva anche ogni telefono aperto, con regole diverse: sul
+     database vero di R3 92 arrivi nel turno sbagliato, 51 qualifiche doppie, posizioni doppie nelle prove e i FIN falsi dei
+     KZ2 (finale di R2 presa dalla fotografia vecchia del live). Un dato = un solo emettitore. */
   if(/QUALIF/.test(ss)){
     // classifica combinata delle serie: miglior giro per pilota
     const st=qualiStore();st[cat]=st[cat]||{};
@@ -4783,8 +5150,11 @@ function notifTypeOn(k){if(notifPrefs.tutte===false)return false;return NOTIF_DE
 const NOTIF_OF={quali:'qualifiche',res:'finali',elim:'eliminati',pref:'prefinali',ritiri:'ritiri',rossa:'rossa',partenza:'partenza',prossima:'prossima',ritardo:'ritardo'};
 let notifPrefs={},notifPrefsUser='';
 function watchNotifPrefs(){
-  if(!currentUserId||notifPrefsUser===currentUserId)return;notifPrefsUser=currentUserId;
-  try{onValue(ref(db,'notifPrefs/'+currentUserId),s=>{notifPrefs=s.val()||{};const m=document.getElementById('notif-prefs-body');if(m)renderNotifPrefs();});}catch(e){}
+  if(!currentUserId||notifPrefsUser===currentUserId)return;
+  // 27/11/2026 (revisione): cambiando utente l'ascolto del precedente restava attivo e ne rimetteva le preferenze
+  try{if(notifPrefsUser)off(ref(db,'notifPrefs/'+notifPrefsUser));}catch(_){}
+  const me=currentUserId;notifPrefsUser=me;notifPrefs={};
+  try{onValue(ref(db,'notifPrefs/'+me),s=>{if(notifPrefsUser!==me)return;notifPrefs=s.val()||{};const m=document.getElementById('notif-prefs-body');if(m)renderNotifPrefs();});}catch(e){}
 }
 function notifOn(id){if(notifPrefs.tutte===false)return false;const k=NOTIF_OF[String(id).split('|')[0]];return!k||notifTypeOn(k);}
 function renderNotifPrefs(){
@@ -4793,7 +5163,7 @@ function renderNotifPrefs(){
   const row=(lbl,chk,on,dis,big)=>'<label style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:6px 2px;border-bottom:1px solid var(--border,#2a2a2e);cursor:pointer;'+(dis?'opacity:.4;pointer-events:none;':'')+'"><span style="font-size:'+(big?'16px;font-weight:900':'15px')+'">'+lbl+'</span><input type="checkbox" '+(on?'checked':'')+' onchange="'+chk+'" style="width:24px;height:24px;flex-shrink:0"></label>';
   b.innerHTML=row('Notifiche attive','setAllNotif(this.checked)',all,false,true)
     +NOTIF_TYPES.map(([k,l])=>row(l,"setNotifPref('"+k+"',this.checked)",all?notifTypeOn(k):false,!all,false)).join('')
-    +'<div style="margin-top:10px;font-size:11px;color:var(--text4)">Valgono solo per il tuo profilo ('+currentUserId+'). Ritiro, bandiera rossa, partenza, tra 10 minuti e ritardo per ora arrivano con l\'app aperta.</div>';
+    +'<div style="margin-top:10px;font-size:11px;color:var(--text4)">Valgono solo per il tuo profilo ('+rtEsc(currentUserId)+'). Ritiro, bandiera rossa, partenza, tra 10 minuti e ritardo per ora arrivano con l\'app aperta.</div>';
 }
 function setAllNotif(on){
   if(!currentUserId)return;const u={};const base='notifPrefs/'+currentUserId+'/';
@@ -4815,8 +5185,10 @@ window.openNotifPrefs=openNotifPrefs;window.setNotifPref=setNotifPref;
 const TEAM_PALETTE=['#a78bfa','#22d3ee','#f472b6','#34d399','#fb923c','#facc15','#60a5fa','#f87171','#ff1a1a','#ffffff','#ff6a00','#22c55e','#2563eb','#d946ef','#a3e635','#14b8a6','#eab308','#ec4899','#7c3aed','#06b6d4','#84cc16','#f59e0b','#be123c','#94a3b8'];
 let userSettings={},userSettingsUser='';
 function watchUserSettings(){
-  if(!currentUserId||userSettingsUser===currentUserId)return;userSettingsUser=currentUserId;userSettings={};
-  try{onValue(ref(db,'settings/'+currentUserId),s=>{userSettings=s.val()||{};applyUserSettings();try{spotsAttachVenue();}catch(_){}try{document.body.classList.add('quiet');renderAll();}catch(e){}if(document.getElementById('settings-body'))renderSettings();});}catch(e){}
+  if(!currentUserId||userSettingsUser===currentUserId)return;
+  try{if(userSettingsUser)off(ref(db,'settings/'+userSettingsUser));}catch(_){}   // 27/11/2026 (revisione): vedi watchNotifPrefs
+  const me=currentUserId;userSettingsUser=me;userSettings={};
+  try{onValue(ref(db,'settings/'+me),s=>{if(userSettingsUser!==me)return;userSettings=s.val()||{};applyUserSettings();try{spotsAttachVenue();}catch(_){}try{document.body.classList.add('quiet');renderAll();}catch(e){}if(document.getElementById('settings-body'))renderSettings();});}catch(e){}
 }
 let _liveDefDone=false;
 function applyUserSettings(){
@@ -4830,7 +5202,10 @@ function setTheme(light){const isL=document.body.classList.contains('light');if(
 window.setTheme=setTheme;
 function teamViewMode(){const v=userSettings.teamView;return v==='highlight'||v==='both'?v:'cards';}
 // nomi simili tra una gara e l'altra (es. "AKM MOTORSPORT SRL" = "AKM MOTORSPORT"): usato SOLO per ritrovare il colore del team
-function teamNorm(k){return String(k||'').toUpperCase().replace(/[._\-,'’()]/g,' ').replace(/\b(S\s?R\s?L\s?S?|S\s?P\s?A|S\s?N\s?C|S\s?A\s?S|A\s?S\s?D|S\s?S\s?D|LTD|GMBH|BV|SL|SA|TEAM|RACING TEAM)\b/g,' ').replace(/\s+/g,' ').trim();}
+/* 28/11/2026 (Fable, notte): teamNorm era la funzione piu' costosa del ridisegno del Programma (ogni team x ogni iscritto x ogni turno).
+   Stessa risposta di prima, ricordata per ogni nome. */
+const _teamNormMemo=new Map();
+function teamNorm(k){const s0=String(k||'');let r=_teamNormMemo.get(s0);if(r===undefined){r=s0.toUpperCase().replace(/[._\-,'’()]/g,' ').replace(/\b(S\s?R\s?L\s?S?|S\s?P\s?A|S\s?N\s?C|S\s?A\s?S|A\s?S\s?D|S\s?S\s?D|LTD|GMBH|BV|SL|SA|TEAM|RACING TEAM)\b/g,' ').replace(/\s+/g,' ').trim();if(_teamNormMemo.size>5000)_teamNormMemo.clear();_teamNormMemo.set(s0,r);}return r;}
 function teamColorSimilar(key){const tc=userSettings.teamColors||{};const n=teamNorm(key);if(n.length<3)return'';
   for(const [k,c] of Object.entries(tc)){const m=teamNorm(k);if(!m)continue;if(m===n||(Math.min(m.length,n.length)>=5&&(m.startsWith(n)||n.startsWith(m))))return c;}return'';}
 function teamColor(key){const c=(userSettings.teamColors||{})[key]||teamColorSimilar(key);if(c)return c;const i=teams.findIndex(t=>t.key===key);return TEAM_PALETTE[(i<0?0:i)%TEAM_PALETTE.length];}
@@ -5005,8 +5380,8 @@ function openLegend(){
   h.push('<div class="lg-row"><div><span class="group-badge set">GRP B</span></div><div>Gruppo del pilota nelle manche. <b>GRP ?</b> = non ancora noto.</div></div>');
 
   // PUNTI DI SCATTO
-  h.push(sec('PUNTI DI SCATTO IN PISTA','la pillola <i class="ic ic-camera"></i> dopo PISTA, sotto ogni pilota (solo nei circuiti con la mappa del tracciato)'));
-  h.push(shot('<div class="tasks" style="max-width:340px">'+['REPORTAGE','PISTA'].map(t=>'<button class="task-btn green" style="pointer-events:none">'+t+'</button>').join('')+'<button class="task-btn spot-pill orange" style="pointer-events:none"><i class="ic ic-camera"></i><span>2/4</span></button></div>'+N(1)
+  h.push(sec('PUNTI DI SCATTO IN PISTA','il tasto PISTA sotto ogni pilota apre la piantina e mostra quanti punti hai fatto (solo nei circuiti con la mappa del tracciato)'));
+  h.push(shot('<div class="tasks" style="max-width:340px">'+'<button class="task-btn green" style="pointer-events:none">REPORTAGE</button><button class="task-btn pista-pill orange" style="pointer-events:none">PISTA <span class="pp-n">2/4</span></button></div>'+N(1)
     +'<div class="sp-map noimg" style="margin-top:10px">'
     +[[18,30,1],[52,22,0],[80,55,1],[40,75,0]].map((d,i)=>'<span class="sp-dot'+(d[2]?' on':'')+'" style="left:'+d[0]+'%;top:'+d[1]+'%"><span>'+(d[2]?'<i class="ic ic-check"></i>':(i+1))+'</span></span>').join('')+'</div>'+N(2)
     +'<div class="sp-tools"><span class="sp-btn">⟲</span><span class="sp-btn">⟳</span><span class="sp-btn">＋</span><span class="sp-btn">－</span><span class="sp-btn">⤢</span></div>'+N(3)));
@@ -5101,7 +5476,7 @@ function renderSettings(){
     +(isDelayAdmin()?'<div id="ai-usage-box" class="set-opt" onclick="openAiLog()" style="border:1px solid #a78bfa;border-radius:10px;margin-bottom:6px;display:block"><i class="ic ic-chip"></i> <b>SPESA AI</b> · <span id="ai-usage-txt">…</span><br><span style="font-size:11px;color:var(--text4)">tocca per il registro degli interventi</span></div>':'')
     +(isDelayAdmin()?'<div class="set-opt" onclick="openTtPhoto()" style="border:1px solid #ef4444;border-radius:10px;margin-bottom:6px;display:block"><i class="ic ic-camera"></i> <b>FOTO PROGRAMMA</b> · emergenza<br><span style="font-size:11px;color:var(--text4)">solo se il programma ufficiale non si trova o non si legge</span></div>':'')
     +'<div class="set-sec">PUNTI DI SCATTO</div>'+sw(!(userSettings&&userSettings.spotsPerRace),'Ritrova i punti sulla stessa pista anche nelle prossime gare','setSpotsScope(this.checked)')+sw(userSettings.spotsKeepView!==false,'Riapri la pista dove l\'avevi lasciata',"setUS('spotsKeepView',this.checked)")
-    +'<div class="set-sec">PROFILO</div><div class="set-opt" onclick="closeModal();showUserPicker()"><i class="ic ic-user"></i> Cambia utente <span style="margin-left:auto;color:var(--text4)">'+currentUserId+'</span></div>'
+    +'<div class="set-sec">PROFILO</div><div class="set-opt" onclick="closeModal();showUserPicker()"><i class="ic ic-user"></i> Cambia utente <span style="margin-left:auto;color:var(--text4)">'+rtEsc(currentUserId)+'</span></div>'
     +'<div class="set-sec">ASPETTO (QUESTO TELEFONO)</div>'+opt(!light,'Tema scuro','setTheme(false)')+opt(light,'Tema chiaro','setTheme(true)')
     +'<div class="set-sec">LEGGIBILITÀ E AVVISI</div>'
     +sw(userSettings.bigText===true,'Testo più grande',"setUS('bigText',this.checked)")
@@ -5115,9 +5490,9 @@ function renderSettings(){
     +'<div class="set-opt'+(v==='highlight'?' on':'')+'" onclick="setTeamView(\'highlight\')"><input type="radio" '+(v==='highlight'?'checked':'')+' style="width:20px;height:20px"> Piloti del team evidenziati col colore del team</div>'
     +'<div class="set-opt'+(v==='both'?' on':'')+'" onclick="setTeamView(\'both\')"><input type="radio" '+(v==='both'?'checked':'')+' style="width:20px;height:20px"> Entrambi: scheda del team e piloti evidenziati</div>'
     +(teams.length?'<div class="set-sec">COLORI DEI TEAM</div>'+teams.map(t=>'<div style="margin-bottom:10px"><div style="font-size:13px;font-weight:800;margin-bottom:6px"><span class="tchip" style="--tc:'+teamColor(t.key)+'">'+String(t.name).replace(/</g,'&lt;')+'</span></div><div class="sw-row">'
-      +TEAM_PALETTE.map(c=>'<span class="sw-dot'+(teamColor(t.key)===c?' on':'')+'" style="background:'+c+'" onclick="setTeamColor(\''+escAttr(t.key)+'\',\''+c+'\')"></span>').join('')+'</div></div>').join(''):'<div style="font-size:12px;color:var(--text4)">Nessun team aggiunto in questa gara.</div>')
+      +TEAM_PALETTE.map(c=>'<span class="sw-dot'+(teamColor(t.key)===c?' on':'')+'" style="background:'+c+'" onclick="setTeamColor(\''+escAttr(t.key)+'\','+rtJsArg(c)+')"></span>').join('')+'</div></div>').join(''):'<div style="font-size:12px;color:var(--text4)">Nessun team aggiunto in questa gara.</div>')
     +'<div class="set-sec">LE MIE NOTIFICHE</div><div id="notif-prefs-body"></div>'
-    +'<div style="margin-top:10px;font-size:11px;color:var(--text4)">Impostazioni del profilo '+currentUserId+'.</div>';
+    +'<div style="margin-top:10px;font-size:11px;color:var(--text4)">Impostazioni del profilo '+rtEsc(currentUserId)+'.</div>';
   renderNotifPrefs();try{renderPushDevice();}catch(e){}
   try{loadAiUsage();}catch(e){}
 }
@@ -5160,7 +5535,7 @@ function teamsHighlightItems(slot,ps,idx){
   return out;
 }
 function teamsWaitingHtml(slot){
-  return teamsForSlot(slot).map(({t,waiting,absent})=>(waiting.length?'<div style="font-size:10px;font-weight:800;margin:4px 0 8px;color:'+teamColor(t.key)+'"><i class="ic ic-wait"></i> '+String(t.name).replace(/</g,'&lt;')+': '+waiting.length+' in attesa</div>':'')+(absent&&absent.length?'<div style="font-size:10px;font-weight:700;margin:0 0 8px;color:#9ca3af"><i class="ic ic-close"></i> '+String(t.name).replace(/</g,'&lt;')+': '+absent.map(p=>'#'+p.num).join(' ')+' non in gara</div>':'')).join('');
+  return teamsForSlot(slot).map(({t,waiting,absent})=>(waiting.length?'<div style="font-size:10px;font-weight:800;margin:4px 0 8px;color:'+teamColor(t.key)+'"><i class="ic ic-wait"></i> '+String(t.name).replace(/</g,'&lt;')+': '+waiting.length+' in attesa</div>':'')+(absent&&absent.length?'<div style="font-size:10px;font-weight:700;margin:0 0 8px;color:#9ca3af"><i class="ic ic-close"></i> '+String(t.name).replace(/</g,'&lt;')+': '+absent.map(p=>'#'+rtEsc(p.num)).join(' ')+' non in gara</div>':'')).join('');
 }
 /* 15/11/2026 (Andrea): 2 o piu' piloti dello stesso team seguito nello stesso turno = un riquadro unico in alto, senza linee in mezzo.
    Tutto il resto in ordine di numero. */
@@ -5180,34 +5555,37 @@ function teamsHighlightHtml(slot,ps){
   return teamsForSlot(slot).map(({t,inSlot,waiting,absent})=>{
     const c=teamColor(t.key);
     return inSlot.filter(p=>!mine.has(String(p.num))).map(p=>'<div class="card-inner tglow" style="--tc:'+c+'"><div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">'
-      +'<span class="inner-num">#'+p.num+'</span>'+gridBadge(p.num,slot)+'<span class="inner-name">'+String(p.name).replace(/</g,'&lt;')+'</span>'
+      +'<span class="inner-num">#'+rtEsc(p.num)+'</span>'+gridBadge(p.num,slot)+'<span class="inner-name">'+String(p.name).replace(/</g,'&lt;')+'</span>'
       +'<span class="tchip" style="--tc:'+c+'">'+String(t.name).replace(/</g,'&lt;')+'</span>'+noteBtn(p.num)+'</div>'
       +'<div class="tasks">'+TASKS.map(k=>teamPilotTaskBtn(p.num,k)).join('')+spotPill(p.num)+'</div>'
       +(teamNotes[t.key]?'<div class="note-txt" style="margin-top:6px"><i class="ic ic-note"></i> '+teamNotes[t.key]+'</div>':'')+noteLine(p.num)+'</div>').join('')
       +(waiting.length?'<div style="font-size:10px;font-weight:800;margin:4px 0 8px;color:'+c+'"><i class="ic ic-wait"></i> '+String(t.name).replace(/</g,'&lt;')+': '+waiting.length+' in attesa</div>':'')
-      +(absent&&absent.length?'<div style="font-size:10px;font-weight:700;margin:0 0 8px;color:#9ca3af"><i class="ic ic-close"></i> '+String(t.name).replace(/</g,'&lt;')+': '+absent.map(p=>'#'+p.num).join(' ')+' non in gara</div>':'');
+      +(absent&&absent.length?'<div style="font-size:10px;font-weight:700;margin:0 0 8px;color:#9ca3af"><i class="ic ic-close"></i> '+String(t.name).replace(/</g,'&lt;')+': '+absent.map(p=>'#'+rtEsc(p.num)).join(' ')+' non in gara</div>':'');
   }).join('');
 }
 setTimeout(watchNotifPrefs,3000);
+/* 28/11/2026 (Fable, notte): ora del database, non del telefono, quando si confronta con un'ora scritta dal server
+   (telefono con l'orologio avanti di 5 minuti = avviso "server fermo" falso). Lo scarto lo da' Firebase (.info/serverTimeOffset). */
+var _rtSrvOff=0;function rtNow(){return Date.now()+_rtSrvOff;}
 // Avviso (solo titolare) se il server notifiche/monitor non aggiorna serverStatus/pc da più di 5 minuti
 const SERVER_OWNER='andrea';let serverStat=null;
 let _srvBadSince=0;
 function renderServerBanner(){
   let b=document.getElementById('srv-banner');
-  const stale=currentUserId===SERVER_OWNER&&serverStat!==null&&(!serverStat||!serverStat.at||Date.now()-serverStat.at>5*60000||serverStat.watcher===false);
+  const stale=currentUserId===SERVER_OWNER&&serverStat!==null&&(!serverStat||!serverStat.at||rtNow()-serverStat.at>5*60000||serverStat.watcher===false);
   /* 15/11 (Andrea): l'avviso compare solo se il problema dura piu' di 1 minuto (all'apertura il dato puo' essere vecchio di qualche secondo) */
   if(!stale||document.visibilityState!=='visible'){_srvBadSince=0;if(!stale){_srvNetChk.res='';_srvNetChk.at=0;}if(b&&!stale)b.remove();return;}
   if(!_srvBadSince)_srvBadSince=Date.now();
   if(Date.now()-_srvBadSince<30000){if(b)b.remove();return;}
   if(!b){b=document.createElement('div');b.id='srv-banner';b.style.cssText='position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:9999;background:#b3261e;color:#fff;border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.4)';document.body.appendChild(b);}
-  const min=serverStat&&serverStat.at?Math.round((Date.now()-serverStat.at)/60000):null;
+  const min=serverStat&&serverStat.at?Math.round((rtNow()-serverStat.at)/60000):null;
   /* 20/11/2026 (Andrea): prima di dire "server fermo" si chiede lo stato direttamente al database (senza la connessione
      dell'app). Se li' e' aggiornato, e' il telefono che non riceve: avviso diverso e ricollegamento automatico. */
   if(_srvNetChk.res==='app'){b.textContent='App non aggiornata da '+(min!==null?min+' min':'un po\'')+': connessione persa, mi ricollego… Se resta, ricarica l\'app.';}
   else b.textContent='Server notifiche fermo'+(min!==null?' da '+min+' min':'')+(serverStat&&serverStat.watcher===false?' (live non attivo)':'')+': le notifiche push non partono.';
   if(Date.now()-_srvNetChk.at>60000){_srvNetChk.at=Date.now();
-    fetch('https://karting-tools-default-rtdb.firebaseio.com/serverStatus/pc.json?x='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(v=>{
-      const fresh=v&&v.at&&Date.now()-v.at<5*60000&&v.watcher!==false;
+    fetch(RT_DB_URL+'/serverStatus/pc.json?x='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(v=>{
+      const fresh=v&&v.at&&rtNow()-v.at<5*60000&&v.watcher!==false;
       _srvNetChk.res=fresh?'app':'server';
       if(fresh){dlog('Stato server aggiornato sul database ma non nell\'app: mi ricollego','warn');try{_fbDb.goOffline();setTimeout(()=>{try{_fbDb.goOnline();}catch(_){}},800);}catch(_){}}
       renderServerBanner();}).catch(()=>{_srvNetChk.res='app';renderServerBanner();});}
@@ -5266,7 +5644,7 @@ function askNotifOnce(){
   }catch(e){}
 }
 // ── Iscrizione alle notifiche push del server (chiave pubblica VAPID: non è un segreto) ──
-const PUSH_PUBLIC_KEY='BD_R-eZh5lukTHhIS5Vnp2RYrswxR9v_zGMZACft8Ump8f_3y3zAMztHzA8j9Zc7hl6XXOale3zVCBn46VKSEpw';
+const PUSH_PUBLIC_KEY=RT_ENV.pushKey||'BD_R-eZh5lukTHhIS5Vnp2RYrswxR9v_zGMZACft8Ump8f_3y3zAMztHzA8j9Zc7hl6XXOale3zVCBn46VKSEpw';
 function b64ToU8(b){const p='='.repeat((4-b.length%4)%4);const s=atob((b+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...s].map(c=>c.charCodeAt(0)));}
 function subKey(ep){let h=0;for(let i=0;i<ep.length;i++){h=((h<<5)-h+ep.charCodeAt(i))|0;}return'k'+(h>>>0).toString(36)+ep.length;}
 async function subscribePush(){
@@ -5332,17 +5710,31 @@ const rkPts=p=>{p=parseInt(p);return isNaN(p)?null:(p===1?0:p);};
 function riskCutOf(cat,n){const v=riskCutCfg[cat];if(v===0||v==='0')return 0;if(v)return+v;return n>=37?36:0;}
 /* 14/11/2026: formati senza prefinali (es. Rotax Grand Finals: manche → finale). Si guarda il programma della gara. */
 function catHasPF(cat){try{const c=canonCat(cat);return(currentDays||[]).some(d=>Object.values(currentSchedule[d]||{}).some(s=>s&&s.type==='prefinal'&&canonCat(s.cat)===c));}catch(e){return true;}}
-function riskData(){
+/* 29/11/2026 (Andrea: "mi basta che chi matematicamente non arriva in finale mostri 1/1"): numeri dei piloti (miei + quelli
+   passati in piu', es. dei team seguiti) che per il conteggio del rischio non entrano piu' in finale. Stesso conteggio del
+   triangolo e dell'anello (riskData), nessuna regola nuova:
+   - gli resta da correre: fuori se nemmeno arrivando primo in tutto rientra nel taglio (il 100% che si vede gia' nell'app);
+   - ha finito le sue gare: fuori solo se e' CERTO, cioe' se almeno <taglio> avversari gli restano davanti anche arrivando
+     ultimi in tutto quello che gli resta (sureOut). Con un'altra prefinale ancora da correre, nel dubbio non e' fuori. */
+function riskOutSet(extra){
+  const out=new Set();
+  try{riskData(extra).forEach(x=>{if(x.none||!x.cut)return;if(x.left>0?x.need===null:x.sureOut===true)out.add(String(x.num));});}catch(e){}
+  return out;
+}
+function riskData(extra){
   const byCat={};
   Object.entries(currentEntryList||{}).forEach(([num,e])=>{if(!e||!e.cat)return;(byCat[e.cat]=byCat[e.cat]||[]).push([num,e]);});
   const myNums=new Set(pilots.map(p=>String(p.num)));const out=[];
+  try{if(extra)extra.forEach(n=>myNums.add(String(n)));}catch(e){}
   Object.entries(byCat).forEach(([cat,list])=>{
     const cut=riskCutOf(cat,list.length);
     // 15/11/2026: ritirato / non classificato ('—') = gara fatta, punti da ultimo (prima risultava 'manca')
     const rkP=v=>{const x=rkPts(v);if(x!==null)return x;return(v!==undefined&&v!==null&&String(v).trim()!=='')?list.length:null;};
-    const rows=list.map(([num,e])=>{let h=heatsForGroup(e.heats,e.group);const res=e.result||{};
+    const rows=list.map(([num,e])=>{let h=heatsForGroup(e.heats,e.group);const res=resConFuori(e);
       let pts=0,done=0;h.forEach(k=>{const v=rkP(res[k]);if(v!==null){pts+=v;done++;}});
-      const pfDone=!catHasPF(cat)||['PF-A','PF-B'].some(k=>rkP(res[k])!==null);if(pfDone&&catHasPF(cat)){const k=rkP(res['PF-A'])!==null?'PF-A':'PF-B';pts+=rkP(res[k]);done++;}
+      // 27/11/2026 (revisione): prefinali C/D (o piu') contate come A/B (prima solo PF-A e PF-B: chi correva la C risultava senza prefinale)
+      const pfK=Object.keys(res).filter(k=>/^PF-[A-Z]$/.test(k)&&rkP(res[k])!==null).sort()[0];
+      const pfDone=!catHasPF(cat)||!!pfK;if(pfDone&&catHasPF(cat)){pts+=rkP(res[pfK]);done++;}
       const left=Math.max(0,h.length-(done-(pfDone&&catHasPF(cat)?1:0)))+(pfDone?0:1);
       const heatsLeft=h.filter(k=>rkP(res[k])===null);
       return{num,e,pts,done,left,heatsLeft,pfDone,avg:done?pts/done:list.length/2};}).filter(r=>r.done>0);
@@ -5352,9 +5744,19 @@ function riskData(){
     rows.filter(r=>myNums.has(r.num)).forEach(r=>{
       let need=null;
       if(r.left>0){for(let p=field;p>=1;p--){const mine=r.pts+rkPts(p)*r.left;let rank=1;rows.forEach(o=>{if(o!==r&&o.pts+o.avg*o.left<mine)rank++;});if(rank<=cut){need=p;break;}}}
-      const status=r.left===0?(r.rank<=cut?'safe':'out'):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
-      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-H]-[A-H]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
-      out.push({cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
+      let _ah=0;const _worst=list.length+2;rows.forEach(o=>{if(o!==r&&o.pts+_worst*o.left<r.pts)_ah++;});
+      /* 29/11/2026 (Andrea: "correggi"): chi ha finito le sue gare ed e' oltre il taglio NON e' fuori finche' davanti ha
+         avversari che devono ancora correre (i loro punti possono solo salire: es. prefinale A finita, B da correre; #785 OK-NJ
+         37esimo e "100% fuori", poi 28esimo). Prima veniva dato fuori dalla posizione del momento. Ora: fuori solo se e' certo
+         (sureOut); altrimenti "in bilico" con una stima = probabilita' che abbastanza di quegli avversari gli finiscano dietro. */
+      let pendPct=null;
+      if(r.left===0&&r.rank>cut&&_ah<cut){const k=r.rank-cut;let m=0,v=0,np=0;
+        rows.forEach(o=>{if(o===r||!o.left||o.pts>=r.pts)return;np++;
+          const sd=(field/4)*Math.sqrt(o.left),p=1-_ncdf((r.pts-o.pts-o.avg*o.left)/sd);m+=p;v+=p*(1-p);});
+        if(np){const pin=1-_ncdf((k-0.5-m)/Math.sqrt(Math.max(v,1e-6)));pendPct=Math.round(Math.min(99,Math.max(1,(1-pin)*100)));}}
+      const status=r.left===0?(r.rank<=cut?'safe':(pendPct!==null?'risk':'out')):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
+      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-Z]-[A-Z]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
+      out.push({sureOut:_ah>=cut,pend:pendPct!==null,pendPct,cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
     });
   });
   return out;
@@ -5371,6 +5773,7 @@ function riskSafeBlock(d,esc){
 function _ncdf(z){const t=1/(1+0.2316419*Math.abs(z)),d=0.3989423*Math.exp(-z*z/2);let pr=d*t*(0.3193815+t*(-0.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return z>0?1-pr:pr;}
 function riskPct(x){
   if(x.status==='out')return 100;
+  if(x.pend&&x.pendPct!=null)return x.pendPct;
   if(!x.left)return x.status==='safe'?0:100;
   if(x.need==null)return 100;
   const field=Math.ceil((x.n||40)/2)+2,ps=(x.poss||[]).filter(v=>v>0),k=ps.length;
@@ -5420,7 +5823,7 @@ function pfOf(p){const e=(currentEntryList||{})[p.num]||{};return String(e.prefi
    Confronto alla pari con la media penalita' per manche; a pari merito vale la qualifica.
    Dal 37° verificato: i primi 72 vanno in prefinale, 1° in A, 2° in B, 3° in A... (dispari A, pari B). E' una stima. */
 function pfForecast(cat){
-  const el=currentEntryList||{},C=canonCat(cat),isH=k=>/^[A-H]-[A-H]$/.test(k);
+  const el=currentEntryList||{},C=canonCat(cat),isH=k=>/^[A-Z]-[A-Z]$/.test(k);
   const ents=Object.entries(el).filter(([n,e])=>e&&canonCat(e.cat)===C);
   const size={};ents.forEach(([n,e])=>Object.keys(e.result||{}).filter(isH).forEach(k=>{size[k]=(size[k]||0)+1;}));
   const done=Object.keys(size);if(!done.length)return null;
@@ -5509,9 +5912,10 @@ function renderRiskList(){
         const nx=riskNext(x);const many=x.left>1;
         const t=x.status==='out'?(x.left?'Fuori dalla finale anche vincendo (stima)':'Fuori dalla finale (stima)')
           :x.status==='safe'?(x.left?(x.need>=Math.ceil(x.n/2)+2?'In finale anche arrivando ultimo (stima)':'In finale se arriva almeno P'+x.need+(many?' di media':'')+' (stima)'):'In finale (stima)')
+          :x.pend?'In bilico per la <b>FINALE</b>: dipende da chi deve ancora correre (stima)'
           :'Rischia la <b>FINALE</b>: deve arrivare almeno <b>P'+x.need+'</b> '+(many?'di media nelle '+x.left+' gare che mancano':nx.art);
         const _pp=pilots.find(p=>String(p.num)===String(x.num));const _pg=_pp?pfOf(_pp):'';
-        const sub=(_pg?'<span style="color:#22c55e;font-weight:800">In prefinale '+_pg+' (ufficiale)</span> · ':'')+(x.left?'Manca: '+riskLeftTxt(x)+(nx.when?' · prossima '+nx.label+' '+nx.when:''):'Gare finite')+' · '+x.pts+' punti';
+        const sub=(_pg?'<span style="color:#22c55e;font-weight:800">In prefinale '+_pg+' (ufficiale)</span> · ':'')+(x.left?'Manca: '+riskLeftTxt(x)+(nx.when?' · prossima '+rtEsc(nx.label)+' '+nx.when:''):'Gare finite')+' · '+x.pts+' punti';
         const _rp=riskPct(x);
         return'<div class="card-inner al-row" style="border-left:4px solid '+riskColor(_rp)+'"><div class="al-time" style="font-size:18px;font-weight:900">'+x.rank+'°</div><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:900">#'+esc(x.num)+' '+esc(x.name)+'</div><div style="font-size:13px;color:var(--text2);margin-top:2px">'+t+'</div><div style="font-size:11px;color:var(--text4);margin-top:2px">'+sub+'</div></div>'+riskRing(_rp)+'</div>';}).join('');
     }).join('')+riskSafeBlock(d,esc);
@@ -5541,7 +5945,10 @@ function renderAlertLog(){
   if(alertFilter==='risk'){h.push(renderRiskTab());box.innerHTML=h.join('');return;}
   h.push('<div style="font-size:13px;font-weight:600;color:var(--text3);background:var(--bg3);border-radius:10px;padding:9px 12px;margin-bottom:10px">Gli avvisi sono provvisori: verifica eventuali reclami.</div>');
   if(!log.length)h.push('<div style="font-size:13px;color:var(--text4);padding:8px 0">Nessun avviso</div>');
-  log.forEach(a=>{const c={quali:'#facc15',final:'#22c55e',elim:'#ef4444',race:'#60a5fa'}[alertType(a)];const sub=cleanSub(a.sub);
+  /* 27/11/2026 (revisione-2): titolo e testo degli avvisi (anche quelli scritti dal server in alertsLog, con nomi e numeri
+     dal live) mostrati come testo: resta solo l'HTML delle icone <i class="ic ic-..."></i>. Prima erano HTML grezzo. */
+  const safe=x=>rtEsc(x).replace(/&lt;i class=&quot;(ic(?: ic-[\w-]+)*)&quot;&gt;&lt;\/i&gt;/g,'<i class="$1"></i>');
+  log.forEach(a=>{const c={quali:'#facc15',final:'#22c55e',elim:'#ef4444',race:'#60a5fa'}[alertType(a)];const sub=safe(cleanSub(a.sub));a={...a,title:safe(a.title)};
     h.push(`<div class="card-inner al-row" style="border-left:4px solid ${c}"><div class="al-time">${a.hm||''}</div><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:900;line-height:1.3">${a.title}</div>${sub?`<div style="font-size:12px;color:var(--text4);margin-top:4px">${sub}</div>`:''}</div></div>`);});
   box.innerHTML=h.join('');
 }
@@ -5601,7 +6008,12 @@ function ltRetBadge(r){if(!r)return'';const race=r.race!==undefined?r.race:ltIsR
   if(race||r.t==='so')return''; // 14/11/2026: in gara basta la croce rossa nella posizione, niente pillola USCITO
   const tx=race?'':(r.t==='ss'?'<i class="ic ic-redflag"></i> FERMO IN PISTA':'AI BOX');
   return' <span class="lt-ret'+(r.t==='si'&&!race?' box':'')+'">'+tx+'</span>';}
-function apexGridDirty(){ltScanRet();if(_ltRenderT)return;_ltRenderT=setTimeout(()=>{_ltRenderT=null;renderLtMyTable();try{renderApexDyn();}catch(e){}if(ltFullOn)renderLtFull();},100);}
+/* 29/11/2026 (Andrea, prova online: "ci mette ancora tantissimo da quando la apro a funzionare nel live"): misurato sul sito,
+   il controllo dei ritirati (ltScanRet) girava a OGNI casella cambiata della classifica: 2,8 ms l'una, 4.448 caselle per
+   recuperare una finale = 12 secondi prima di vedere il live (e una quarantina di ms a ogni novita' in gara). Ora gira una
+   volta sola alla fine di ogni blocco di novita' (apexParse): lo stato che controlla e' lo stesso, quello finale. */
+let _apexBatch=0,_apexScanPend=false;
+function apexGridDirty(){if(_apexBatch)_apexScanPend=true;else ltScanRet();if(_ltRenderT)return;_ltRenderT=setTimeout(()=>{_ltRenderT=null;renderLtMyTable();try{renderApexDyn();}catch(e){}if(ltFullOn)renderLtFull();},100);}
 // ── Classifica live a schermo intero (solo classifica + giro, niente barre) ──
 let ltFullOn=false,ltWake=null;const ltFullPrev={},ltFullMv={};
 function openLtFull(){
@@ -5645,7 +6057,7 @@ function renderLtFull(){
     const m=ltFullMv[k];const mv=m&&m.t>now?m.d:0;
     const nm=mine?((pilots.find(x=>String(x.num)===no)||{}).name||txt(r,C('dr','5'))):txt(r,C('dr','5'));
     const tm=((pilots.find(x=>String(x.num)===no)||{}).team)||((currentEntryList[no]||{}).team)||'';
-    out.push('<div class="ltf-row'+(mine?' mine':'')+(mv>0?' up':mv<0?' down':'')+'" data-no="'+no+'"><span class="p">'+(ltRetOf(no)?ltXSpan(ltRetOf(no)):(pos<999?pos:'–'))+'</span><span class="n">'+no+'</span><span class="d">'+String(nm).replace(/</g,'&lt;')+ltRetBadge(ltRetOf(no))+'<small>'+String(tm).replace(/</g,'&lt;')+'</small></span>'+(mv?'<span class="mv">'+(mv>0?'▲':'▼')+Math.abs(mv)+'</span>':'')+'</div>');
+    out.push('<div class="ltf-row'+(mine?' mine':'')+(mv>0?' up':mv<0?' down':'')+'" data-no="'+rtEsc(no)+'"><span class="p">'+(ltRetOf(no)?ltXSpan(ltRetOf(no)):(pos<999?pos:'–'))+'</span><span class="n">'+rtEsc(no)+'</span><span class="d">'+String(nm).replace(/</g,'&lt;')+ltRetBadge(ltRetOf(no))+'<small>'+String(tm).replace(/</g,'&lt;')+'</small></span>'+(mv?'<span class="mv">'+(mv>0?'▲':'▼')+Math.abs(mv)+'</span>':'')+'</div>');
   });
   const list=el.querySelector('.ltf-list');const ltfFlip=ltCapture(list,sk+'|'+(window.innerWidth>window.innerHeight?'L':'P'));list.innerHTML=out.join('');
   // Tutta la classifica in uno schermo: altezza riga e caratteri calcolati sul numero di piloti
@@ -5677,23 +6089,47 @@ window.setLtNext=setLtNext;
 function ltNextSlot(){
   const day=typeof autoDayName==='function'?autoDayName():activeDay;let arr=currentSchedule[day]||[];arr=Array.isArray(arr)?arr:Object.values(arr);if(!arr.length)return null;
   try{if(apexNext&&apexNext.sess){const m=apexMatchFor(apexNext.cat,apexNext.sess,null);if(m&&m.slot)return{slot:m.slot,day,src:'live'};}}catch(e){}
+  try{if(apexNext&&/FINAL/i.test(String(apexNext.sess||''))&&!/PRE/i.test(String(apexNext.sess||''))){const F0=ltNextFinal();if(F0)return ltFinalAsNext(F0,day);}}catch(e){}
   try{const cur=apexMatchSlot();if(cur&&cur.slot){const i=arr.indexOf(cur.slot);if(i>=0&&arr[i+1])return{slot:arr[i+1],day,src:'programma'};}}catch(e){}
+  try{if(liveAlive()&&/FINAL/i.test(String(apexState.sess||''))&&!/PRE/i.test(String(apexState.sess||''))){const F1=ltNextFinal();return F1?ltFinalAsNext(F1,day):null;}}catch(e){}
   const nm=new Date().getHours()*60+new Date().getMinutes()-(parseInt(scheduleDelay)||0);
-  const nx=arr.find(x=>slotMins(x.time)>=nm);return nx?{slot:nx,day,src:'programma'}:null;}
+  const nx=arr.find(x=>slotMins(x.time)>=nm);if(nx)return{slot:nx,day,src:'programma'};
+  const F=ltNextFinal();return F?ltFinalAsNext(F,day):null;}
+/* 29/11/2026 (Andrea, prova online: "non sta considerando le finali"): finiti i turni del programma la prossima gara e' una
+   FINALE (le finali non sono turni). Si prende quella annunciata dal live; senza annuncio, quella dopo la finale in corso,
+   oppure la prima non ancora corsa per orario (ritardo compreso). */
+function ltFinalAsNext(F,day){const f=F.f;return{slot:{time:f.time,cat:f.cat,label:f.label,type:'final',filter:'ALL'},final:f,day,src:F.src};}
+function ltNextFinal(){
+  try{
+    const fs=(currentFinals||[]).filter(x=>x&&x.cat).slice().sort((a,b)=>slotMins(a.time)-slotMins(b.time));if(!fs.length)return null;
+    const day=typeof autoDayName==='function'?autoDayName():activeDay;
+    if((currentDays||[]).length&&day!==currentDays[currentDays.length-1])return null; // le finali sono nell'ultima giornata
+    const isFin=s=>/FINAL/i.test(String(s||''))&&!/PRE/i.test(String(s||''));
+    if(apexNext&&isFin(apexNext.sess)){const c=apexCat(apexNext.cat);const f=c&&fs.find(x=>canonCat(x.cat)===canonCat(c));if(f)return{f,src:'live'};}
+    if(liveAlive()&&isFin(apexState.sess)){const c=apexCat(apexState.cat);const i=c?fs.findIndex(x=>canonCat(x.cat)===canonCat(c)):-1;if(i>=0)return fs[i+1]?{f:fs[i+1],src:'programma'}:null;}
+    const nm=new Date().getHours()*60+new Date().getMinutes()-(parseInt(scheduleDelay)||0);
+    const f=fs.find(x=>slotMins(x.time)>=nm);return f?{f,src:'programma'}:null;
+  }catch(e){return null;}
+}
 function renderLtNext(){
   const N=ltNextSlot();if(!N)return'<div class="empty-state"><p>Nessun turno successivo nel programma di oggi.</p></div>';
   const sl=N.slot,d=parseInt(scheduleDelay)||0,at=slotMins(sl.time)+d,hh=String(Math.floor(at/60)%24).padStart(2,'0'),mm=String(at%60).padStart(2,'0');
   const esc=x=>String(x||'').replace(/</g,'&lt;');
-  const mine=pilotsForSlot(sl).filter(p=>!p.eliminated).map(p=>({p,ft:null}));const seen=new Set(mine.map(x=>String(x.p.num)));
-  try{teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));}catch(e){}
-  mine.sort((a,b)=>(gridPos(a.p.num,sl)||999)-(gridPos(b.p.num,sl)||999)||(parseInt(a.p.num)||0)-(parseInt(b.p.num)||0));
-  const head='<div style="font-size:11px;font-weight:800;color:var(--text3);margin-bottom:6px">'+esc(sl.time)+' '+esc(sl.label||sl.cat)+' '+esc(slotFilterLabel(sl))
-    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.length+' tuoi'+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+remLine(sl);
+  // finale: i finalisti ufficiali; prima della lista, i non eliminati come possibili finalisti (stessa regola delle schede FINALI)
+  const F=N.final||null,fc=F?canonCat(F.cat):'',fdec=F?finalDecided(F.cat):false;
+  const gpOf=no=>F?((((currentEntryList||{})[no]||{}).grid||{}).FIN||0):gridPos(no,sl);
+  const inF=p=>{const e=(currentEntryList||{})[p.num]||{};return fdec?(p.inFinal===true||e.inFinal===true):(!p.eliminated&&!e.eliminated);};
+  const mine=(F?pilots.filter(p=>canonCat(p.cat)===fc&&inF(p)):pilotsForSlot(sl).filter(p=>!p.eliminated)).map(p=>({p,ft:null}));const seen=new Set(mine.map(x=>String(x.p.num)));
+  try{if(F)teams.forEach(t=>teamEntrants(t).forEach(p=>{if(canonCat(p.cat)!==fc||seen.has(String(p.num))||!inF(p))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));
+    else teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));}catch(e){}
+  mine.sort((a,b)=>(gpOf(a.p.num)||999)-(gpOf(b.p.num)||999)||(parseInt(a.p.num)||0)-(parseInt(b.p.num)||0));
+  const head='<div style="font-size:11px;font-weight:800;color:var(--text3);margin-bottom:6px">'+esc(sl.time)+' '+esc(sl.label||sl.cat)+' '+esc(F?(fdec?'':'lista non ancora uscita'):slotFilterLabel(sl))
+    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.filter(x=>!x.ft).length+' tuoi'+(mine.some(x=>x.ft)?' + '+mine.filter(x=>x.ft).length+' team':'')+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+(F?'':remLine(sl));
   if(!mine.length)return head+'<div class="empty-state"><p>Nessun tuo pilota nel prossimo turno.</p></div>';
-  return head+mine.map(({p,ft})=>{const no=String(p.num),gp=gridPos(no,sl),isMine=!ft,ent=currentEntryList[no]||{};const nt=String((notes&&notes[no])||'').trim();
+  return head+mine.map(({p,ft})=>{const no=String(p.num),gp=gpOf(no),isMine=!ft,ent=currentEntryList[no]||{};const nt=String((notes&&notes[no])||'').trim();
     // 28/11/2026 (Andrea): anche un pilota mio che e' in un team seguito ha il contorno colore team
     const tg=ft||(isMine?followedTeamOf(no,ent.team):null);
-    return'<div class="ltbig '+(isMine?hlOfNum(no):hlClassOf(ft.highlight||[]))+(tg?' tglow':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+esc(no)+'" onclick="openPilotDetail(\''+esc(no)+'\')">'
+    return'<div class="ltbig '+(isMine?hlOfNum(no):hlClassOf(ft.highlight||[]))+(tg?' tglow':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+esc(no)+'" onclick="openPilotDetail('+rtJsArg(no)+')">'
       +'<div class="pos">'+(gp?'<span style="font-size:.55em;opacity:.7">P</span>'+gp:'–')+'</div>'
       +'<div style="flex:1;min-width:0"><div><span class="num">#'+esc(no)+'</span>'+riskTri(no)+' <span class="nm">'+esc(p.name||ent.lastName||'')+'</span><span onclick="event.stopPropagation()" style="float:right">'+noteBtn(no)+'</span></div>'
       +'<div class="tm">'+esc(p.team||ent.team||'')+'</div>'
@@ -5761,7 +6197,7 @@ function renderLtLast(){
       const nt=String((notes&&notes[x.no])||'').trim();
       const mine=pilots.some(p=>String(p.num)===x.no);const ft=mine?null:followedTeamOf(x.no,ent.team);
       const tg=ft||(mine?followedTeamOf(x.no,ent.team):null);
-      return'<div class="ltbig '+(mine?hlOfNum(x.no):ft?hlClassOf(ft.highlight||[]):'')+(tg?' tglow':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+esc(x.no)+'" onclick="openPilotDetail(\''+esc(x.no)+'\')">'
+      return'<div class="ltbig '+(mine?hlOfNum(x.no):ft?hlClassOf(ft.highlight||[]):'')+(tg?' tglow':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+esc(x.no)+'" onclick="openPilotDetail('+rtJsArg(x.no)+')">'
         +'<div class="pos">'+(x.ret?ltXSpan(x.ret):(x.pos<999?x.pos:'–'))+'</div>'
         +'<div style="flex:1;min-width:0"><div><span class="num">#'+esc(x.no)+'</span>'+riskTri(x.no)+' <span class="nm">'+esc(pl.name||x.dr)+'</span>'+ltRetBadge(x.ret)+'<span onclick="event.stopPropagation()" style="float:right">'+noteBtn(x.no)+'</span></div>'
         +'<div class="tm">'+esc(pl.team||ent.team||'')+(x.gap?' · '+esc(x.gap):'')+(x.blp?' · best '+esc(x.blp):'')+'</div>'
@@ -5854,7 +6290,7 @@ function apexNextInfo(){
   if(!apexNext||!apexWsKey)return null;
   // 15/11 (Andrea): dopo l'ultima gara il live annuncia documenti ("Results booklet", premiazioni): non sono sessioni, niente riquadro
   if(/BOOKLET|RESULTS?\b|PREMIAZ|AWARD|PODIUM|CERIMON/i.test(String(apexNext.sess||'')))return null;
-  const out={cat:apexNext.cat,sess:apexNext.sess,warn:'',mine:[]};
+  const out={cat:apexNext.cat,sess:apexNext.sess,warn:'',mine:[],team:[]};
   try{
     const day=typeof autoDayName==='function'?autoDayName():'';let arr=(day&&currentSchedule[day])||[];arr=Array.isArray(arr)?arr:Object.values(arr);
     if(!arr.length)return out;
@@ -5863,11 +6299,11 @@ function apexNextInfo(){
     if(/FINAL/i.test(apexNext.sess)&&!/PRE/i.test(apexNext.sess)){
       const fl=[].concat(currentFinals||[]).filter(Boolean);const f=fl.find(x=>canonCat(x.cat)===canonCat(apexNext.cat));
       if(!f){out.warn='finale non trovata nel programma';return out;}
-      out.mine=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat)&&!p.eliminated&&(p.inFinal||!(currentEntryList[p.num]||{}).eliminated)).map(p=>p.num);return out;
+      out.mine=pilots.filter(p=>canonCat(p.cat)===canonCat(f.cat)&&!p.eliminated&&(p.inFinal||!(currentEntryList[p.num]||{}).eliminated)).map(p=>p.num);out.team=ltTeamNumsFor(null,f.cat,out.mine);return out;
     }
     const nm=apexMatchFor(apexNext.cat,apexNext.sess,null);
     if(!nm||!nm.slot){out.warn='non trovata nel programma di oggi';return out;}
-    out.mine=pilotsForSlot(nm.slot).map(p=>p.num);
+    out.mine=pilotsForSlot(nm.slot).map(p=>p.num);out.team=ltTeamNumsFor(nm.slot,null,out.mine);
     const cur=apexMatchSlot();const ci=cur&&cur.slot?arr.findIndex(x=>same(x,cur.slot)):-1;
     // 26/11/2026 (WSK R3, prove: il live trasmette solo alcuni turni): si avvisa solo se la categoria attesa e' gia' passata dal
     // live in questa gara (se non e' mai trasmessa, la sua assenza non dice nulla). Se il suo orario e' passato: "(non si e' vista)".
@@ -5886,7 +6322,7 @@ function renderApexNext(){
   if(!n){if(el.style.display!=='none')el.style.display='none';return;}
   const esc=x=>String(x||'').replace(/</g,'&lt;');
   const h='<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:10px;letter-spacing:1px;color:var(--text4)">PROSSIMA</span><span style="color:var(--text);text-transform:uppercase">'+esc(n.cat)+' · '+esc(n.sess)+'</span>'
-    +(n.mine.length?'<span style="color:var(--rt-orange)">'+n.mine.map(x=>'#'+esc(x)).join(' ')+'</span>':'')+'</div>'
+    +(n.mine.length?'<span style="color:var(--rt-orange)">'+n.mine.map(x=>'#'+esc(x)).join(' ')+'</span>':'')+ltTeamNumsHtml(n.team,esc)+'</div>'
     +(n.warn?'<div style="margin-top:4px;color:#facc15"><i class="ic ic-bell"></i> Ordine cambiato? '+esc(n.warn)+'</div>':'');
   if(el.innerHTML!==h)el.innerHTML=h;el.style.display='block';
 }
@@ -5966,10 +6402,10 @@ function renderLtMyTable(){
       const ft=tm?followedTeamOf(no,ent.team):null;const as=!tm||ft;
       const hc=tm?(ft?hlClassOf(ft.highlight||[]):''):hlOfNum(no);
       const tg=ft||(!tm&&teamNums.has(no)?followedTeamOf(no,ent.team):null);
-      return'<div class="ltbig '+hc+(tm&&!ft?' team':'')+(tg?' tglow':'')+(rt?' ret':'')+(mv>0?' up':mv<0?' down':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+no+'"'+(as?' onclick="openPilotDetail(\''+no+'\')"':'')+'>'
+      return'<div class="ltbig '+hc+(tm&&!ft?' team':'')+(tg?' tglow':'')+(rt?' ret':'')+(mv>0?' up':mv<0?' down':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+no+'"'+(as?' onclick="openPilotDetail('+rtJsArg(no)+')"':'')+'>'
         +'<div class="pos">'+(rt?ltXSpan(rt):(txt(r,C('rk','3'))||'–'))+(mv?'<span class="mv">'+(mv>0?'▲':'▼')+Math.abs(mv)+'</span>':'')+'</div>'
-        +'<div style="flex:1;min-width:0"><div><span class="num">#'+no+'</span>'+(as?riskTri(no):'')+' <span class="nm">'+nm+'</span>'+ltRetBadge(rt)+(as?'<span onclick="event.stopPropagation()" style="float:right">'+noteBtn(no)+'</span>':'')+'</div>'
-        +'<div class="tm">'+team+'</div>'
+        +'<div style="flex:1;min-width:0"><div><span class="num">#'+rtEsc(no)+'</span>'+(as?riskTri(no):'')+' <span class="nm">'+rtEsc(nm)+'</span>'+ltRetBadge(rt)+(as?'<span onclick="event.stopPropagation()" style="float:right">'+noteBtn(no)+'</span>':'')+'</div>'
+        +'<div class="tm">'+rtEsc(team)+'</div>'
         +(nt?'<div class="note-txt" style="margin-top:2px"><i class="ic ic-note"></i> '+nt.replace(/</g,'&lt;')+'</div>':'')
         +(!tm?'<div class="tasks lt-tasks" onclick="event.stopPropagation()">'+TASKS.map(t=>taskBtn(no,t,true)).join('')+spotPill(no)+'</div>'
           :ft?'<div class="tasks lt-tasks" onclick="event.stopPropagation()">'+TASKS.map(k=>teamPilotTaskBtn(no,k)).join('')+spotPill(no)+'</div>':'')+'</div></div>';
@@ -5984,7 +6420,7 @@ function renderLtMyTable(){
       // 20/11/2026 (Andrea): piloti dei team seguiti = riga come i tuoi, con il colore del team a sinistra e sopra/sotto
       const ftr=tm?followedTeamOf(no,((currentEntryList||{})[no]||{}).team):null;
       const tgr=ftr||(mine&&teamNums.has(no)?followedTeamOf(no,((currentEntryList||{})[no]||{}).team):null);
-      return'<tr data-no="'+no+'" class="'+(mine?'mine '+hlOfNum(no)+(tgr?' tglow':''):ftr?'mine tglow':tm?'team':'')+'"'+(tgr?' style="--tc:'+teamColor(tgr.key)+'"':'')+(mine||ftr?' onclick="openPilotDetail(\''+no+'\')"':'')+'>'
+      return'<tr data-no="'+no+'" class="'+(mine?'mine '+hlOfNum(no)+(tgr?' tglow':''):ftr?'mine tglow':tm?'team':'')+'"'+(tgr?' style="--tc:'+teamColor(tgr.key)+'"':'')+(mine||ftr?' onclick="openPilotDetail('+rtJsArg(no)+')"':'')+'>'
         +'<td>'+(ltRetOf(no)?ltXSpan(ltRetOf(no)):txt(r,C('rk','3')))+'</td><td class="n">'+no+(mine?riskTri(no):'')+'</td><td class="d">'+txt(r,C('dr','5'))+ltRetBadge(ltRetOf(no))+'</td><td class="d" style="color:var(--text3)">'+(((pilots.find(x=>String(x.num)===no)||{}).team)||((currentEntryList&&currentEntryList[no])||{}).team||'')+'</td></tr>'
         +(mine&&String((notes&&notes[no])||'').trim()?'<tr class="mine"><td></td><td colspan="6" class="note-txt" style="white-space:normal"><i class="ic ic-note"></i> '+String(notes[no]).replace(/</g,'&lt;')+'</td></tr>':'');
     }).join('')+'</table>'
@@ -5993,6 +6429,11 @@ function renderLtMyTable(){
 }
 window.renderLtMyTable=renderLtMyTable;
 function apexParse(txt){
+  _apexBatch++;
+  try{return _apexParse0(txt);}
+  finally{_apexBatch--;if(!_apexBatch&&_apexScanPend){_apexScanPend=false;try{ltScanRet();}catch(e){}}}
+}
+function _apexParse0(txt){
   let changed=false;
   txt.split('\n').forEach(line=>{
     const p=line.split('|');const k=p[0];const v=p.slice(2).join('|');
@@ -6005,36 +6446,40 @@ function apexParse(txt){
     const mc=k.match(/^r(\d+)c(\d+)$/);
     if(mc){const el=apexGrid.querySelector('[data-id="'+k+'"]');if(el){el.className=p[1]||'';el.innerHTML=v;apexGridDirty();}return;}
     if(/^r\d+$/.test(k)&&p[1]==='#'){const row=apexGrid.querySelector('tr[data-id="'+k+'"]');if(row){row.setAttribute('data-pos',p[2]);apexGridDirty();}return;}
-    if(k==='title1'){if(apexState.cat!==v){const _rg=ltOnTitle();if(apexState.sess&&apexState.start){apexEvaluate('change');apexState.start='';}apexState.cat=v;ltSeenAdd(v);ltTitleAt=Date.now();if(_rg||apexGridSess==='')apexGridSess=apexState.cat+'|'+apexState.sess;changed=true;}}
+    if(k==='title1'){if(apexState.cat!==v){const _rg=ltOnTitle();apexNewSession();apexState.cat=v;ltSeenAdd(v);ltTitleAt=Date.now();if(_rg||apexGridSess==='')apexGridSess=apexState.cat+'|'+apexState.sess;changed=true;}}
     else if(k==='title2'){if(apexState.sess!==v){const _rg2=ltOnTitle();
       // cambio sessione: le partenze già viste appartengono alla sessione precedente
-      if(apexState.sess){apexEvaluate('change');apexIgnore=new Set(apexSeen);}
-      apexState.sess=v;ltTitleAt=Date.now();setTimeout(()=>{try{refreshNowHighlight(true);}catch(e){}},50);if(_rg2||apexGridSess===''||(ltGridNew&&apexGridSess.split('|')[1]!==v))apexGridSess=apexState.cat+'|'+apexState.sess;apexFinished='';clearTimeout(apexEvalT);apexState.start='';apexState.red='';changed=true;}}
+      apexNewSession();
+      apexState.sess=v;ltTitleAt=Date.now();setTimeout(()=>{try{refreshNowHighlight(true);}catch(e){}},50);if(_rg2||apexGridSess===''||(ltGridNew&&apexGridSess.split('|')[1]!==v))apexGridSess=apexState.cat+'|'+apexState.sess;changed=true;}}
     else if(k==='com'){
       // ultima partenza registrata: <b>10:43</b><span data-flag="green"></span>START
-      const all=[...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>\s*<span[^>]*data-flag="green"[^>]*><\/span>\s*START/gi)].map(x=>x[1]).filter(t=>!apexIgnore.has(t));
-      [...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>/g)].forEach(x=>apexSeen.add(x[1]));
+      const all=[...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>\s*<span[^>]*data-flag="green"[^>]*><\/span>\s*START/gi)].map(x=>x[1]).filter(t=>!(apexPrevStart&&apexPrevStart.day===apexDayKey()&&slotMins(t.replace(':','.'))<=apexPrevStart.min));
       // PRIMA partenza della sessione: le ripartenze dopo una bandiera rossa non falsano il ritardo
       if(all.length){
         const first=all.sort((a,b)=>slotMins(a.replace(':','.'))-slotMins(b.replace(':','.')))[0];
         if(apexState.start!==first){apexState.start=first;ltCurLabel=apexState.cat+'|'+apexState.sess;changed=true;
-          try{const mine=[...ltGridNums(apexGrid)].filter(n=>ltMineNums().has(n));if(mine.length)rtAlert('partenza|'+activeRaceId+'|'+ltCurLabel+'|'+first,'<i class="ic ic-flag"></i> PARTITA '+apexState.cat+' · '+apexState.sess,'alle '+first+' · in pista: '+mine.map(n=>'#'+n+' '+ltNameOf(n)).join(', '));}catch(e){}}
+          // 27/11/2026 (revisione): partenza nuova = corsa nuova anche con gli stessi titoli (es. finale KZ2 della gara dopo,
+          // dopo la fotografia vecchia): la fine e la bandiera rossa di prima non valgono piu'
+          apexFinished='';clearTimeout(apexEvalT);apexState.red='';
+          // 27/11/2026 (revisione): partenza non recente (fotografia vecchia del live, es. finale KZ2 di R2 vista il 24/11): niente avviso ne' arrivi
+          {const fm=slotMins(first.replace(':','.')),nm=apexNowMinTz();apexState.startOld=!(fm<=nm+1&&fm>=nm-30);}
+          if(!apexState.startOld)try{const mine=[...ltGridNums(apexGrid)].filter(n=>ltMineNums().has(n));if(mine.length)rtAlert('partenza|'+activeRaceId+'|'+ltCurLabel+'|'+first,'<i class="ic ic-flag"></i> PARTITA '+apexState.cat+' · '+apexState.sess,'alle '+first+' · in pista: '+mine.map(n=>'#'+n+' '+ltNameOf(n)).join(', '));}catch(e){}}
       }
-      const fins=[...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>\s*<span[^>]*><\/span>\s*FINISH/gi)].map(x=>x[1]).filter(t=>!apexIgnore.has(t));
+      const fins=[...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>\s*<span[^>]*><\/span>\s*FINISH/gi)].map(x=>x[1]).filter(t=>apexState.start&&slotMins(t.replace(':','.'))>=slotMins(apexState.start.replace(':','.')));   // 27/11 (revisione): solo dopo la partenza
       if(fins.length&&apexState.start&&!apexFinished){
         apexFinished=fins[0];clearTimeout(apexEvalT);
         // aspetta che tutti passino sotto la bandiera a scacchi, poi valuta
         apexEvalT=setTimeout(()=>apexEvaluate('finish'),isDemoRace()?5000:75000);
       }
       const reds=[...v.matchAll(/<b>(\d{1,2}:\d{2})<\/b>\s*<span[^>]*data-flag="([^"]*)"[^>]*><\/span>\s*([^<]*)/gi)]
-        .filter(x=>!apexIgnore.has(x[1])&&(/red|rouge|rossa/i.test(x[2])||/RED|ROSSA|ROUGE/i.test(x[3])))
+        .filter(x=>(/red|rouge|rossa/i.test(x[2])||/RED|ROSSA|ROUGE/i.test(x[3])))
         .map(x=>x[1])
         // la bandiera rossa conta solo a sessione in corso: quella data dopo l'arrivo è la chiusura della pista
         .filter(t=>{const tm=slotMins(t.replace(':','.'));const st=apexState.start?slotMins(apexState.start.replace(':','.')):-1;
           const fin=fins.length?Math.min(...fins.map(f=>slotMins(f.replace(':','.')))):Infinity;return tm>=st&&tm<fin;});
       const lastRed=reds.length?reds.sort((a,b)=>slotMins(b.replace(':','.'))-slotMins(a.replace(':','.')))[0]:'';
       if(apexState.red!==lastRed){apexState.red=lastRed;changed=true;
-        try{if(lastRed){const mine=[...ltGridNums(apexGrid)].filter(n=>ltMineNums().has(n));if(mine.length)rtAlert('rossa|'+activeRaceId+'|'+apexState.cat+'|'+apexState.sess+'|'+lastRed,'<i class="ic ic-redflag"></i> BANDIERA ROSSA '+apexState.cat,apexState.sess+' · in pista: '+mine.map(n=>'#'+n).join(' '));}}catch(e){}}
+        try{if(lastRed&&!apexState.startOld){const mine=[...ltGridNums(apexGrid)].filter(n=>ltMineNums().has(n));if(mine.length)rtAlert('rossa|'+activeRaceId+'|'+apexState.cat+'|'+apexState.sess+'|'+lastRed,'<i class="ic ic-redflag"></i> BANDIERA ROSSA '+apexState.cat,apexState.sess+' · in pista: '+mine.map(n=>'#'+n).join(' '));}}catch(e){}}
     }
   });
   if(changed){apexState.at=Date.now();renderApexDelay();try{renderLtMyNums();if(activeTab==='programma')renderSchedule();}catch(e){}}
@@ -6065,7 +6510,8 @@ function apexCat(t){
 }
 /* 15/11/2026 (Andrea): se il live dice che in pista c'e' la finale di una categoria, quella e' la finale "ORA"
    (prima valeva solo l'orario: con il ritardo restava sulla finale precedente mentre l'altra era gia' al giro di ricognizione) */
-function liveFinalCat(){try{if(!apexWs||apexWs.readyState!==1||apexLiveStale())return null;const ss=String(apexState.sess||'').toUpperCase();if(!/FINAL/.test(ss)||/PRE/.test(ss))return null;const c=apexCat(apexState.cat);return c?canonCat(c):null;}catch(e){return null;}}
+/* 29/11/2026: il live puo' arrivare anche dal nostro server o a richieste (collegamento diretto assente): conta che il live sia vivo */
+function liveFinalCat(){try{if(!liveAlive()||apexLiveStale())return null;const ss=String(apexState.sess||'').toUpperCase();if(!/FINAL/.test(ss)||/PRE/.test(ss))return null;const c=apexCat(apexState.cat);return c?canonCat(c):null;}catch(e){return null;}}
 /* 25/11/2026 (WSK R3): alla connessione il live mostra l'ULTIMA sessione corsa, anche di giorni prima (KZ2 FINAL 15:41 di Lonato):
    l'app la prendeva per il turno "ORA". Regola generale (uguale al server): una sessione con partenza non avvenuta negli
    ultimi 30 minuti (ora del circuito) non e' in corso. Una sessione caricata e non ancora partita resta valida. */
@@ -6082,19 +6528,39 @@ function apexMatchSlot(){if(apexLiveStale())return null;return apexMatchFor(apex
 // lettera A/B, numero 1/2 (= A/B) o unica (senza lettera = la prefinale della categoria)
 function rtPfNorm(t){return String(t||'').toUpperCase().replace(/PRE[\s\-_]*FINAL/g,'PREFINAL');}
 function rtPfGroup(ss){const m=rtPfNorm(ss).match(/PREFINALE?\s*([A-D]|[1-4])\b/);return !m?'':/\d/.test(m[1])?'ABCD'[Number(m[1])-1]:m[1];}
+// 27/11/2026 (revisione): turno abbinato dal server alla sessione del live (stessi nomi del live, stesso orario di partenza)
+function rtServerMatch(catTxt,sessTxt,startTxt,today){
+  const raw=currentSchedule[today];if(!raw)return null;
+  // indice del programma; se il programma e' stato riscritto nel frattempo, lo stesso turno per contenuto (orario + categoria)
+  const same=(sl,r)=>sl&&r&&String(sl.time)===String(r.time)&&canonCat(sl.cat)===canonCat(r.cat);
+  const ok=(i,r)=>{const sl=raw[i];if(same(sl,r))return sl;return (Array.isArray(raw)?raw:Object.values(raw)).find(x=>same(x,r))||null;};
+  const res=sl=>{const st=startTxt?slotMins(String(startTxt).replace(':','.')):null;return{slot:sl,delay:st===null?null:st-slotMins(sl.time),src:'server'};};
+  const runs=(window._rtLiveRuns||{})[today]||{};
+  if(startTxt){for(const i of Object.keys(runs)){const r=runs[i];if(r&&r.lcat===catTxt&&r.sess===sessTxt&&r.start===startTxt){const sl=ok(i,r);if(sl)return res(sl);}}}
+  const m=window._rtLiveMatch;
+  if(m&&!m.final&&m.day===today&&m.lcat===catTxt&&m.sess===sessTxt&&(!startTxt||!m.start||m.start===startTxt)){const sl=ok(m.idx,m);if(sl)return res(sl);}
+  return null;
+}
 function apexMatchFor(catTxt,sessTxt,startTxt){
   const cat=apexCat(catTxt);const ss=rtPfNorm(sessTxt);
   if(!cat||!ss)return null;
   const today=typeof autoDayName==='function'?autoDayName():activeDay;
   let arr=currentSchedule[today]||[];arr=Array.isArray(arr)?arr:Object.values(arr);
+  /* 27/11/2026 (revisione, Andrea): ABBINAMENTO DECISO DAL SERVER (per ordine: primo turno compatibile non ancora corso),
+     scritto in liveRuns (turni corsi oggi) e liveMatch (sessione caricata/in corso). L'app lo mostra e non lo ricalcola:
+     prima app e server potevano dare risposte diverse. Il calcolo locale qui sotto resta solo se il server non ha scritto nulla. */
+  try{const srv=rtServerMatch(catTxt,sessTxt,startTxt,today);if(srv)return srv;}catch(e){}
+  // turni della sezione QUALIFICHE di oggi per questa categoria (intestazione 'session' prima del turno)
+  const qSec=new Set();{let sec='';arr.forEach(x=>{if(!x)return;if(x.session)sec=x.session;if(/QUALIF/i.test(sec)&&x.type!=='group'&&x.type!=='prefinal'&&canonCat(x.cat)===canonCat(cat))qSec.add(x);});}
   const want=x=>{
     if(canonCat(x.cat)!==canonCat(cat))return false;
     const f=Array.isArray(x.filter)?x.filter.join('-'):String(x.filter||'');
     let m;
     if(/QUALIF/.test(ss)&&(m=ss.match(/S\s*(\d)/)))return x.type==='serie'&&f===m[1];
     // 20/11/2026: qualifica unica (OKN "Qualifying Practice", senza serie) = turno All/lista della categoria
-    // 27/11/2026 (KZ2 "Qualifying Practice" senza serie, in programma "1^ Serie", prima finiva sulla manche delle 16): anche le serie, vince il piu' vicino all'orario
-    if(/QUALIF/.test(ss))return x.type==='all'||x.type==='list'||x.type==='serie';
+    // 27/11/2026 (revisione-prova, unione): qualifica senza serie = turno della sezione QUALIFICHE (revisione); se la sezione
+    // non c'e', All/lista e anche le serie (prova di main delle 12:34), vince il piu' vicino all'orario
+    if(/QUALIF/.test(ss))return qSec.size?qSec.has(x):(x.type==='all'||x.type==='list'||x.type==='serie');
     // 20/11/2026: prove per serie (WSK "Free Practice Serie N") = turni di tipo serie N (il piu' vicino all'orario)
     if(/(FREE|PRACT|WARM)/.test(ss)&&(m=ss.match(/SERIE?S?\s*(\d)/)))return x.type==='serie'&&f===m[1];
     if(/(FREE|PRACT|WARM)/.test(ss)&&/EVEN|PARI/.test(ss))return x.type==='parity'&&f==='EVEN'&&(/WARM/.test(ss)===/WARM/i.test((x.session||'')+(x.label||''))||true);
@@ -6102,7 +6568,7 @@ function apexMatchFor(catTxt,sessTxt,startTxt){
     // 19/11/2026: prove senza pari/dispari (KZ2, OKN "All", liste di numeri)
     // 27/11/2026 (KZ2 "Free Practice" senza serie, in programma "1^ Serie"): anche le serie, il piu' vicino all'orario
     if(/(FREE|PRACT|WARM)/.test(ss)&&!/QUALIF/.test(ss))return x.type==='all'||x.type==='list'||x.type==='serie';
-    if(/HEAT|MANCHE/.test(ss)&&(m=ss.match(/\b([A-H])\s*-\s*([A-H])\b/)))return x.type==='group'&&f.toUpperCase().replace(/\s/g,'')===(m[1]+'-'+m[2]);
+    if(/HEAT|MANCHE/.test(ss)&&(m=ss.match(/\b([A-Z])\s*-\s*([A-Z])\b/)))return x.type==='group'&&f.toUpperCase().replace(/\s/g,'')===(m[1]+'-'+m[2]);
     // 27/11/2026 (KZ2 "Manche 1", categoria a gruppo unico: prima "Ordine cambiato? non trovata"): manche senza lettere di gruppo = turno
     // "tutti"/lista della categoria; con il numero (Manche 1, Heat 2) vince il turno con quel numero (M1, Manche 1), se il programma lo dice
     if(/HEAT|MANCHE/.test(ss)&&!/PREFINAL/.test(ss)){
@@ -6131,7 +6597,7 @@ function renderApexDelay(){
   const m=apexMatchSlot();
   box.style.display='';
   const head='<div style="font-size:11px;font-weight:800;color:var(--text3);padding:8px 10px;border:1px solid var(--border2);border-radius:10px;background:var(--bg2)">'
-    +'<i class="ic ic-signal"></i> LIVE: '+apexState.cat+' · '+apexState.sess+(apexState.start?' · partita '+apexState.start:'')
+    +'<i class="ic ic-signal"></i> LIVE: '+rtEsc(apexState.cat)+' · '+rtEsc(apexState.sess)+(apexState.start?' · partita '+apexState.start:'')
     +(apexState.red?'<div style="color:#f87171;margin-top:4px"><i class="ic ic-redflag"></i> Bandiera rossa alle '+apexState.red+': le prossime sessioni probabilmente slittano</div>':'');
   if(!m||m.delay===null){box.innerHTML=head+'<div style="color:var(--text4);margin-top:4px">'+(m?'In attesa della partenza':'Sessione non trovata nel programma di oggi')+'</div></div>';return;}
   const d=m.delay;const lbl=(d>0?'+':'')+d+' min';
@@ -6139,7 +6605,9 @@ function renderApexDelay(){
   const key=apexState.cat+'|'+apexState.sess+'|'+apexState.start;
   // salto di oltre 20 min rispetto al ritardo attuale = probabile sessione ripetuta (es. dopo bandiera rossa) o fuori programma: niente automatico
   const jump=Math.abs(d-(scheduleDelay||0))>20;
-  if(apexAuto&&!same&&!jump&&Math.abs(d)<=120&&apexLastApplied!==key){apexLastApplied=key;setDelay(d,true);return;}
+  /* 27/11/2026 (revisione): il ritardo automatico lo scrive solo il server (partenza reale contro turno abbinato). Prima lo
+     scriveva anche ogni telefono aperto, di qualsiasi utente, con regole diverse (anche -1): il server lo riportava a 0
+     ('VERIFICA FALLITA' nei log del 27/11). Qui solo la vista; APPLICA a mano resta al titolare. */
   box.innerHTML=head+'<div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">'
     +(jump&&!same?'<div style="width:100%;color:#fbbf24;font-weight:800"><i class="ic ic-wait"></i> Salto di '+Math.abs(d-(scheduleDelay||0))+' min: sessione ripetuta o fuori programma? Non applicato in automatico</div>':'')
     +'<span>Previsto '+m.slot.time+' → <b style="color:'+(d>0?'#f87171':d<0?'#60a5fa':'#4ade80')+'">'+(d===0?'in orario':lbl)+'</b></span>'
@@ -6219,35 +6687,26 @@ function filterProgramma(q){
   matches.forEach(m=>{
     const p=m.isMine?pilots.find(x=>x.num===m.num):null;
     const e=currentEntryList[m.num]||{};
-    const subj=p||{num:m.num,cat:m.cat,group:e.group||'',serie:e.serie||'',prefinal:e.prefinal||'',heats:Array.isArray(e.heats)?e.heats:[],parity:autoParity(m.num)};
+    const subj=p||{num:m.num,cat:m.cat,group:e.group||'',serie:e.serie||'',prefinal:e.prefinal||'',heats:Array.isArray(e.heats)?e.heats:[],parity:autoParity(m.num),eliminated:!!m.eliminated};
     const turni=_slots.filter(sl=>sl&&sl.cat&&_progSlotMatch(subj,sl));
     html+='<div class="search-result-item" style="flex-direction:column;align-items:stretch;'+(m.isMine?'border-color:#22c55e;background:rgba(34,197,94,.06)':'')+'">'
-      +'<div style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="openPilotDetail(\''+m.num+'\')">'
-      +'<span class="sr-num" style="'+(m.isMine?'color:#22c55e':'')+'">#'+m.num+'</span>'
+      +'<div style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="openPilotDetail('+rtJsArg(m.num)+')">'
+      +'<span class="sr-num" style="'+(m.isMine?'color:#22c55e':'')+'">#'+rtEsc(m.num)+'</span>'
       +'<div style="flex:1;min-width:0">'
-      +'<div class="sr-name">'+m.name+(m.isMine?' <span style="font-size:10px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i></span>':'')+(m.eliminated?' <span style="font-size:9px;color:#ef4444">ELIM</span>':'')+'</div>'
-      +'<div style="font-size:13px;font-weight:800;color:var(--text2)">'+m.team+'</div></div>'
-      +'<span class="sr-cat '+catClass(m.cat)+'" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800">'+m.cat+'</span></div>'
+      +'<div class="sr-name">'+rtEsc(m.name)+(m.isMine?' <span style="font-size:10px;color:#22c55e;font-weight:800"><i class="ic ic-star"></i></span>':'')+(m.eliminated?' <span style="font-size:9px;color:#ef4444">ELIM</span>':'')+'</div>'
+      +'<div style="font-size:13px;font-weight:800;color:var(--text2)">'+rtEsc(m.team)+'</div></div>'
+      +'<span class="sr-cat '+catClass(m.cat)+'" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800">'+rtEsc(m.cat)+'</span></div>'
       +'<div style="margin-top:8px;font-size:12px;font-weight:800;color:var(--text2)">'
       +(turni.length?turni.map(sl=>'<span style="display:inline-block;margin:0 6px 4px 0;padding:3px 8px;border-radius:8px;border:1px solid var(--border2)"><b style="color:#fbbf24">'+sl.time+'</b> '+(sl.session?sl.session+' · ':'')+slotFilterLabel(sl)+'</span>').join(''):'<span style="color:var(--text4)">Nessun turno oggi</span>')
       +'</div>'
-      +(p?'<div class="tasks" style="margin-top:6px">'+TASKS.map(t=>'<button class="task-btn '+((statuses[p.num]&&statuses[p.num][t])||'red')+'" style="padding:4px 8px;font-size:10px" onclick="progToggleTask(\''+p.num+'\',\''+t+'\')">'+t+'</button>').join('')+'</div>':'')
+      +(p?'<div class="tasks" style="margin-top:6px">'+TASKS.map(t=>(t==='PISTA'&&pistaMerged(p.num))?pistaBtn(p.num,'padding:4px 8px;font-size:10px;'):'<button class="task-btn '+((statuses[p.num]&&statuses[p.num][t])||'red')+'" style="padding:4px 8px;font-size:10px" onclick="progToggleTask('+rtJsArg(p.num)+','+rtJsArg(t)+')">'+t+'</button>').join('')+'</div>':'')
       +'</div>';
   });
   resultsEl.innerHTML=html;
 }
 window.filterProgramma=filterProgramma;
-function _progSlotMatch(p,slot){
-  if(p.eliminated)return false;
-  if(p.cat!==slot.cat)return false;
-  if(slot.type==='all')return true;
-  if(slot.type==='parity')return p.parity===slot.filter;
-  if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
-  if(slot.type==='group')return pilotInGroup(p,Array.isArray(slot.filter)?slot.filter:[slot.filter]);
-  if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
-  if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
-  return false;
-}
+// 29/11/2026 (Fable, notte): la ricerca usa la stessa regola del Programma (pilotInSlot)
+function _progSlotMatch(p,slot){return pilotInSlot(p,slot);}
 function progToggleTask(num,task){
   toggleTask(num,task);
   const inp=document.getElementById('prog-search');
@@ -6277,12 +6736,12 @@ function renderPista(){
   if(pistaView==='pilota'){
     el.innerHTML=pilots.map(p=>'<div class="card '+hlClassOf(p.highlight)+'">'
       +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">'
-      +'<span class="pilot-num">#'+p.num+'</span>'+riskTri(p.num)+'<span class="pilot-name">'+p.name+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)
-      +'<span class="pilot-cat '+catClass(p.cat)+'" style="margin-left:auto">'+p.cat+'</span>'+noteBtn(p.num)+'</div>'
+      +'<span class="pilot-num">#'+rtEsc(p.num)+'</span>'+riskTri(p.num)+'<span class="pilot-name">'+rtEsc(p.name)+'</span>'+reelChip(p)+fotoChips(p)+persChip(p)
+      +'<span class="pilot-cat '+catClass(p.cat)+'" style="margin-left:auto">'+rtEsc(p.cat)+'</span>'+noteBtn(p.num)+'</div>'
       +noteLine(p.num)
       +'<div class="track-grid">'+trackSections.map(s=>{
         const st=trackStatus[p.num]?.[s]||'none';
-        return'<button class="track-btn '+(st==='none'?'':st)+'" onclick="toggleTrack(\''+p.num+"','"+s+"')\">"+s+'</button>';
+        return'<button class="track-btn '+(st==='none'?'':st)+'" onclick="toggleTrack('+rtJsArg(p.num)+','+rtJsArg(s)+')">'+rtEsc(s)+'</button>';
       }).join('')+'</div></div>').join('');
   } else {
     el.innerHTML=trackSections.map(s=>{
@@ -6291,7 +6750,7 @@ function renderPista(){
         +' <span style="font-size:11px;color:var(--text4);font-weight:600">'+covered.length+'/'+pilots.length+'</span></div>'
         +'<div class="track-session-grid">'+pilots.map(p=>{
           const st=trackStatus[p.num]?.[s]||'none';
-          return'<button class="track-pilot-btn '+(st==='none'?'':st)+'" onclick="toggleTrack(\''+p.num+"','"+s+"')\">#"+p.num+'</button>';
+          return'<button class="track-pilot-btn '+(st==='none'?'':st)+'" onclick="toggleTrack('+rtJsArg(p.num)+','+rtJsArg(s)+')">#'+rtEsc(p.num)+'</button>';
         }).join('')+'</div></div>';
     }).join('');
   }
@@ -6318,7 +6777,7 @@ function remOfSlot(slot,day){try{remAttach();}catch(_){}const k=remSlotKey(slot,
 function remFindSlot(k){for(const d of currentDays||[]){const sl=(currentSchedule[d]||[]).find(x=>remSlotKey(x,d)===k);if(sl)return{day:d,slot:sl};}return null;}
 function remBeforeTxt(b){return b?b+'′ prima':'all\'ora';}
 function remLine(slot){const l=remOfSlot(slot);if(!l.length)return'';
-  return l.map(([id,r])=>'<div class="rem-line" onclick="event.stopPropagation();openReminder(\''+remSlotKey(slot).replace(/'/g,"\\'")+'\')"><i class="ic ic-bell"></i> '+(r.num?'<b>#'+escAttr(r.num)+'</b> ':'')+escapeHtmlSp(r.text||'Promemoria')+' <span>· '+[].concat(r.before||[]).sort((a,b)=>b-a).map(remBeforeTxt).join(', ')+'</span></div>').join('');}
+  return l.map(([id,r])=>'<div class="rem-line" onclick="event.stopPropagation();openReminder('+rtJsArg(remSlotKey(slot))+')"><i class="ic ic-bell"></i> '+(r.num?'<b>#'+escapeHtmlSp(r.num)+'</b> ':'')+escapeHtmlSp(r.text||'Promemoria')+' <span>· '+[].concat(r.before||[]).sort((a,b)=>b-a).map(remBeforeTxt).join(', ')+'</span></div>').join('');}
 let _remEdit=null;
 function openReminder(k){const f=remFindSlot(k);if(!f)return;
   _remEdit={k,slot:f.slot,day:f.day,before:new Set([10]),num:'',text:''};renderReminder();}
@@ -6330,10 +6789,10 @@ function renderReminder(){const e=_remEdit;if(!e)return;const sl=e.slot;
   h.push('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>');
   h.push('<button class="rem-back" onclick="openRemPanel()">← Tutti i promemoria</button>');
   h.push('<div class="modal-title"><i class="ic ic-bell"></i> Promemoria · '+escapeHtmlSp(e.day.slice(0,3))+' '+escapeHtmlSp(sl.time)+' '+escapeHtmlSp(sl.label||sl.cat)+' '+escapeHtmlSp(slotFilterLabel(sl))+'</div>');
-  h.push('<div class="sp-sub">Orario turno '+sl.time+(d?' + ritardo live '+d+'′':'')+'. Arriva come notifica, anche con l\'app chiusa.</div>');
+  h.push('<div class="sp-sub">Orario turno '+escapeHtmlSp(sl.time)+(d?' + ritardo live '+d+'′':'')+'. Arriva come notifica, anche con l\'app chiusa.</div>');
   const ex=remOfSlot(sl,e.day);
-  if(ex.length)h.push('<div class="rem-list">'+ex.map(([id,r])=>'<div class="rem-item"><div>'+(r.num?'<b>#'+escapeHtmlSp(r.num)+'</b> ':'')+escapeHtmlSp(r.text||'Promemoria')+'<br><span>'+[].concat(r.before||[]).sort((a,b)=>b-a).map(remBeforeTxt).join(', ')+'</span></div><button class="pilot-edit-btn" style="color:#ef4444;border-color:#ef4444" onclick="remDelete(\''+id+'\')"><i class="ic ic-close"></i></button></div>').join('')+'</div>');
-  h.push('<div class="rem-lbl">Pilota (facoltativo)</div><select id="rem-num" class="add-input" onchange="_remEdit.num=this.value"><option value="">— nessuno —</option>'+ps.map(p=>'<option value="'+p.num+'"'+(e.num===p.num?' selected':'')+'>#'+p.num+' '+escapeHtmlSp(p.name||'')+'</option>').join('')+'</select>');
+  if(ex.length)h.push('<div class="rem-list">'+ex.map(([id,r])=>'<div class="rem-item"><div>'+(r.num?'<b>#'+escapeHtmlSp(r.num)+'</b> ':'')+escapeHtmlSp(r.text||'Promemoria')+'<br><span>'+[].concat(r.before||[]).sort((a,b)=>b-a).map(remBeforeTxt).join(', ')+'</span></div><button class="pilot-edit-btn" style="color:#ef4444;border-color:#ef4444" onclick="remDelete('+rtJsArg(id)+')"><i class="ic ic-close"></i></button></div>').join('')+'</div>');
+  h.push('<div class="rem-lbl">Pilota (facoltativo)</div><select id="rem-num" class="add-input" onchange="_remEdit.num=this.value"><option value="">— nessuno —</option>'+ps.map(p=>'<option value="'+escapeHtmlSp(p.num)+'"'+(e.num===p.num?' selected':'')+'>#'+escapeHtmlSp(p.num)+' '+escapeHtmlSp(p.name||'')+'</option>').join('')+'</select>');
   h.push('<div class="rem-lbl">Cosa fare</div><input id="rem-text" class="add-input" maxlength="80" placeholder="es. clip pregriglia, bilancia, gara" value="'+escapeHtmlSp(e.text)+'" oninput="_remEdit.text=this.value">');
   h.push('<div class="rem-lbl">Avvisami</div><div class="rem-chips">'+REM_BEFORE.map(b=>'<button class="rem-chip'+(e.before.has(b)?' on':'')+'" onclick="remToggleBefore('+b+')">'+remBeforeTxt(b)+'</button>').join('')+'</div>');
   h.push('<button class="btn-add-pilot" style="width:100%;min-height:48px;margin-top:12px;border-radius:12px;font-weight:900" onclick="remSave()">SALVA PROMEMORIA</button>');
@@ -6351,7 +6810,7 @@ let _remQ='';
 async function loadAiUsage(force){
   try{if(!isDelayAdmin())return;const el=document.getElementById('ai-usage-txt');if(!el)return;
     const now=new Date(),mon=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
-    const B='https://karting-tools-default-rtdb.firebaseio.com/aiUsage/';
+    const B=RT_DB_URL+'/aiUsage/';
     const [m,lg,bu]=await Promise.all([fetch(B+mon+'.json').then(r=>r.json()),fetch(B+'log.json?orderBy=%22$key%22&limitToLast=3').then(r=>r.json()).catch(()=>null),fetch(B+'budgetUsd.json').then(r=>r.json()).catch(()=>null)]);
     const bud=parseFloat(bu)||5;
     const eur=x=>'≈ '+(x*0.93).toFixed(x<1?3:2).replace('.',',')+' €';
@@ -6367,7 +6826,7 @@ window.loadAiUsage=loadAiUsage;
 async function openAiLog(){
   if(!isDelayAdmin())return;const esc=x=>String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button><button class="rem-back" onclick="openSettings()">← Impostazioni</button><div class="modal-title"><i class="ic ic-chip"></i> Registro AI</div><div id="ailog-body" class="sp-sub">Carico…</div>');
-  try{const d=await fetch('https://karting-tools-default-rtdb.firebaseio.com/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json());
+  try{const d=await fetch(RT_DB_URL+'/aiUsage/eventi.json?orderBy=%22$key%22&limitToLast=40').then(r=>r.json()).then(_rtNeutroVal);
     const L=Object.values(d||{}).sort((a,b)=>b.at-a.at);const el=document.getElementById('ailog-body');if(!el)return;
     const col=e=>/APPLICATO|riassunto|^ok|risposta/i.test(e)?'#22c55e':/riusato/i.test(e)?'#3b82f6':/diverso/i.test(e)?'#ef4444':'#f97316';
     const ico={timetable:'<i class="ic ic-calendar"></i>',classifica:'<i class="ic ic-note"></i>',controllo:'<i class="ic ic-search"></i>',decisione:'<i class="ic ic-flag"></i>',chat:'<i class="ic ic-chat"></i>'};
@@ -6419,7 +6878,7 @@ function ttpRender(id,q){
     const prev=(tt.days||[]).map(d=>'<div style="margin-top:8px;font-weight:900">'+esc(d)+' · '+(g[d]||0)+' turni</div>'
       +((tt.schedule||{})[d]||[]).map(x=>'<div style="font-size:12px;font-family:monospace">'+esc(x.time)+' '+esc(x.cat)+' '+esc([].concat(x.filter||[]).length>6?(x.filter[0]+'–'+x.filter[x.filter.length-1]):[].concat(x.filter||[]).join(' '))+' '+esc(x.type||'')+'</div>').join('')).join('');
     st.innerHTML='<div style="font-weight:900">Letto: '+(q.turni||0)+' turni'+(q.finali?' · '+q.finali+' finali':'')+'</div><div class="sp-sub">Controlla che corrisponda alla foto. Si sostituiscono solo i giorni qui sotto.</div>'+prev
-      +'<button class="btn-add-team" style="min-height:48px;width:100%;margin-top:10px;background:#22c55e;color:#000;font-weight:900" onclick="ttpApply(\''+id+'\')">APPLICA AL PROGRAMMA</button>';
+      +'<button class="btn-add-team" style="min-height:48px;width:100%;margin-top:10px;background:#22c55e;color:#000;font-weight:900" onclick="ttpApply('+rtJsArg(id)+')">APPLICA AL PROGRAMMA</button>';
   }
 }
 function ttpApply(id){if(!isDelayAdmin())return;_fbDb.ref('ttPhoto/'+activeRaceId+'/'+id).update({apply:true,applyBy:currentUserId});}
@@ -6468,11 +6927,11 @@ function remRenderResults(){const el=document.getElementById('rem-res');if(!el)r
   const future=(d,sl)=>{const di=(currentDays||[]).indexOf(d);if(td<0)return true;if(di<td)return false;if(di>td)return true;return hm2minRem(sl.time)+dl>=nowMin;};
   (currentDays||[]).forEach(d=>(currentSchedule[d]||[]).forEach(sl=>{if(!future(d,sl))return;const t=remSlotText(sl,d).toLowerCase().replace(/[.:]/g,'.');if(tk.every(x=>t.indexOf(x)>=0))out.push({d,sl});}));
   el.innerHTML=out.length?'<div class="rem-list">'+out.slice(0,25).map(({d,sl})=>{const k=remSlotKey(sl,d),n=remOfSlot(sl,d).length;
-    return'<div class="rem-res" onclick="openReminder(\''+k.replace(/'/g,"\\'")+'\')"><b>'+escapeHtmlSp(d.slice(0,3))+' '+escapeHtmlSp(sl.time)+'</b> <span class="'+catClass(sl.cat)+'">'+escapeHtmlSp(sl.label||sl.cat)+'</span> '+escapeHtmlSp(slotFilterLabel(sl))+(n?' <i><i class="ic ic-bell"></i> '+n+'</i>':'')+'</div>';}).join('')+'</div>'
+    return'<div class="rem-res" onclick="openReminder('+rtJsArg(k)+')"><b>'+escapeHtmlSp(d.slice(0,3))+' '+escapeHtmlSp(sl.time)+'</b> <span class="'+catClass(sl.cat)+'">'+escapeHtmlSp(sl.label||sl.cat)+'</span> '+escapeHtmlSp(slotFilterLabel(sl))+(n?' <i><i class="ic ic-bell"></i> '+n+'</i>':'')+'</div>';}).join('')+'</div>'
     :'<div class="sp-sub">Nessun turno trovato.</div>';}
 function remRenderMine(){const el=document.getElementById('rem-mine');if(!el)return;const l=Object.entries(reminders||{}).filter(([,r])=>r);
   const ord=d=>(currentDays||[]).indexOf(d);l.sort((a,b)=>ord(a[1].day)-ord(b[1].day)||hm2minRem(a[1].time)-hm2minRem(b[1].time));
-  el.innerHTML=l.length?'<div class="rem-list">'+l.map(([id,r])=>'<div class="rem-item" onclick="openReminder(\''+String(r.slot).replace(/'/g,"\\'")+'\')"><div><b>'+escapeHtmlSp(String(r.day||'').slice(0,3))+' '+escapeHtmlSp(r.time)+'</b> '+escapeHtmlSp(r.label||r.cat||'')+'<br>'+(r.num?'#'+escapeHtmlSp(r.num)+' ':'')+escapeHtmlSp(r.text||'')+' <span>· '+[].concat(r.before||[]).map(remBeforeTxt).join(', ')+'</span></div><span style="font-size:18px">›</span></div>').join('')+'</div>'
+  el.innerHTML=l.length?'<div class="rem-list">'+l.map(([id,r])=>'<div class="rem-item" onclick="openReminder('+rtJsArg(String(r.slot))+')"><div><b>'+escapeHtmlSp(String(r.day||'').slice(0,3))+' '+escapeHtmlSp(r.time)+'</b> '+escapeHtmlSp(r.label||r.cat||'')+'<br>'+(r.num?'#'+escapeHtmlSp(r.num)+' ':'')+escapeHtmlSp(r.text||'')+' <span>· '+[].concat(r.before||[]).map(remBeforeTxt).join(', ')+'</span></div><span style="font-size:18px">›</span></div>').join('')+'</div>'
     :'<div class="sp-sub">Nessun promemoria per questa gara.</div>';}
 function hm2minRem(t){const p=String(t||'').split(/[.:]/);return(parseInt(p[0])||0)*60+(parseInt(p[1])||0);}
 window.remToggleBefore=remToggleBefore;window.remSave=remSave;window.remDelete=remDelete;
@@ -6487,11 +6946,11 @@ let _entryPreview=null;
 function defaultHl(){const v=(typeof userSettings!=='undefined'&&userSettings&&userSettings.defaultHl)||'';return v==='video'||v==='foto'?v:(currentUserId==='andrea'?'video':'foto');}
 let _addHl=[],_addReel='30';
 function addHlHtml(){return[['foto','<i class="ic ic-hl-foto"></i><span>FOTO</span>'],['video','<i class="ic ic-hl-video"></i><span>VIDEO</span>'],['priority','<i class="ic ic-hl-prio"></i><span>PRIORITÀ</span>']]
-  .map(([k,h])=>'<div class="hl-option hl-'+k+(_addHl.includes(k)?' active':'')+'" onclick="toggleAddHl(\''+k+'\')">'+h+'</div>').join('');}
+  .map(([k,h])=>'<div class="hl-option hl-'+k+(_addHl.includes(k)?' active':'')+'" onclick="toggleAddHl('+rtJsArg(k)+')">'+h+'</div>').join('');}
 function toggleAddHl(k){if(_addHl.includes(k)){if(_addHl.length===1)return;_addHl=_addHl.filter(x=>x!==k);}else _addHl=_addHl.concat(k);   // mai vuoto
   const el=document.getElementById('f-hl');if(el)el.innerHTML=addHlHtml();
   const w=document.getElementById('f-reel-wrap');if(w)w.style.display=_addHl.includes('video')?'':'none';}
-function addReelHtml(){return REEL_OPTS.map(([v,l])=>'<button type="button" onclick="setAddReel(\''+v+'\')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
+function addReelHtml(){return REEL_OPTS.map(([v,l])=>'<button type="button" onclick="setAddReel('+rtJsArg(v)+')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
   +(_addReel===v?'background:#e9d5a8;color:#1a160e;border:1px solid #e9d5a8':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>').join('');}
 function setAddReel(v){_addReel=v;const el=document.getElementById('f-reel');if(el)el.innerHTML=addReelHtml();
   // 20/11/2026 (Andrea): video da 1' = priorita' automatica (si puo' togliere a mano)
@@ -6539,7 +6998,7 @@ function previewFromNum(val){
     _entryPreview={num,...entry};
     document.getElementById('f-preview-content').innerHTML=
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'
-      +'<span style="font-size:22px;font-weight:900">#'+num+'</span>'
+      +'<span style="font-size:22px;font-weight:900">#'+rtEsc(num)+'</span>'
       +'<span style="font-size:16px;font-weight:800">'+(entry.lastName||'')+' '+(entry.firstName||'')+'</span></div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap">'
       +'<span class="'+catClass(entry.cat)+'" style="font-size:11px;padding:2px 8px;border-radius:6px;font-weight:800">'+(entry.cat||'')+'</span>'
@@ -6580,34 +7039,37 @@ function savePilotManual(){
 window.savePilotManual=savePilotManual;
 
 function openEditPilot(num){
-  const p=pilots.find(x=>x.num===num);if(!p)return;
+  const p=pilots.find(x=>String(x.num)===String(num));if(!p)return;num=String(p.num);
+  /* 27/11/2026 (revisione): elenchi con il valore attuale sempre presente: prima SALVA cancellava gruppo F-H, prefinale C/D o serie 4+ */
+  const opts=(base,cur)=>{cur=String(cur||'');return cur&&base.indexOf(cur)<0?base.concat(cur):base;};
+  const J=rtJsArg(num);
   /* FIX 16/10/2026 (ROK Superfinal): categorie dalla gara attiva + categoria attuale del pilota, cosi' SALVA non la sovrascrive con KZ2 */
   const cats=[...new Set([p.cat].concat(Object.values(currentEntryList||{}).map(e=>e&&e.cat),pilots.map(x=>x.cat),['KZ2','OK','OKN','OKJ','MINI GR3','MINI U10','OK-NJ']).filter(Boolean))];
   const hl=p.highlight||[];
   openModal('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>'
-    +'<div class="modal-title">Modifica #'+p.num+'</div>'
-    +(p.eliminated?'<div style="background:#1c0303;border:1px solid #dc2626;border-radius:8px;padding:10px;margin-bottom:14px;font-size:11px;font-weight:700;color:#f87171;letter-spacing:1px;display:flex;justify-content:space-between;align-items:center"><span><i class="ic ic-ban"></i> ELIMINATO</span><button style="font-size:10px;color:#f87171;background:none;border:1px solid #dc2626;border-radius:6px;padding:4px 10px;cursor:pointer;font-family:inherit;font-weight:700" onclick="toggleEliminated(\''+num+'\')">RIATTIVA</button></div>':'')
-    +'<div class="form-group"><label class="form-label">Nome</label><input class="form-input" id="ef-name" value="'+p.name+'"></div>'
-    +'<div class="form-group"><label class="form-label">Team</label><input class="form-input" id="ef-team" value="'+p.team+'"></div>'
+    +'<div class="modal-title">Modifica #'+rtEsc(p.num)+'</div>'
+    +(p.eliminated?'<div style="background:#1c0303;border:1px solid #dc2626;border-radius:8px;padding:10px;margin-bottom:14px;font-size:11px;font-weight:700;color:#f87171;letter-spacing:1px;display:flex;justify-content:space-between;align-items:center"><span><i class="ic ic-ban"></i> ELIMINATO</span><button style="font-size:10px;color:#f87171;background:none;border:1px solid #dc2626;border-radius:6px;padding:4px 10px;cursor:pointer;font-family:inherit;font-weight:700" onclick="toggleEliminated('+J+')">RIATTIVA</button></div>':'')
+    +'<div class="form-group"><label class="form-label">Nome</label><input class="form-input" id="ef-name" value="'+rtEsc(p.name)+'"></div>'
+    +'<div class="form-group"><label class="form-label">Team</label><input class="form-input" id="ef-team" value="'+rtEsc(p.team)+'"></div>'
     +'<div class="form-group"><label class="form-label">Categoria</label>'
-    +'<select class="form-select" id="ef-cat">'+cats.map(c=>'<option'+(c===p.cat?' selected':'')+'>'+c+'</option>').join('')+'</select></div>'
-    +'<div style="font-size:11px;color:var(--text4);margin-bottom:14px;padding:8px 12px;background:var(--bg3);border-radius:6px">Parità: <strong style="color:var(--text)">'+p.parity+'</strong> <span style="font-size:9px">(auto da #'+p.num+')</span></div>'
-    +'<div class="form-group"><label class="form-label">Gruppo (A-E)</label>'
-    +'<select class="form-select" id="ef-group"><option value=""'+(!p.group?' selected':'')+'>—</option>'+['A','B','C','D','E'].map(g=>'<option'+(p.group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'
-    +'<div class="form-group"><label class="form-label">Prefinal (A/B)</label>'
-    +'<select class="form-select" id="ef-prefinal"><option value=""'+(!p.prefinal?' selected':'')+'>—</option>'+['A','B'].map(g=>'<option'+(p.prefinal===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'
-    +'<div class="form-group"><label class="form-label">Serie (1/2/3)</label>'
-    +'<select class="form-select" id="ef-serie"><option value=""'+(!p.serie?' selected':'')+'>—</option>'+['1','2','3'].map(g=>'<option'+(p.serie===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'
+    +'<select class="form-select" id="ef-cat">'+cats.map(c=>'<option value="'+rtEsc(c)+'"'+(c===p.cat?' selected':'')+'>'+rtEsc(c)+'</option>').join('')+'</select></div>'
+    +'<div style="font-size:11px;color:var(--text4);margin-bottom:14px;padding:8px 12px;background:var(--bg3);border-radius:6px">Parità: <strong style="color:var(--text)">'+rtEsc(p.parity)+'</strong> <span style="font-size:9px">(auto da #'+rtEsc(p.num)+')</span></div>'
+    +'<div class="form-group"><label class="form-label">Gruppo</label>'
+    +'<select class="form-select" id="ef-group"><option value=""'+(!p.group?' selected':'')+'>—</option>'+opts(raceGroups(),normalizeGroup(p.group)||p.group).map(g=>'<option value="'+rtEsc(g)+'"'+(p.group===g?' selected':'')+'>'+rtEsc(g)+'</option>').join('')+'</select></div>'
+    +'<div class="form-group"><label class="form-label">Prefinale</label>'
+    +'<select class="form-select" id="ef-prefinal"><option value=""'+(!p.prefinal?' selected':'')+'>—</option>'+opts(['A','B','C','D'],p.prefinal).map(g=>'<option value="'+rtEsc(g)+'"'+(String(p.prefinal)===g?' selected':'')+'>'+rtEsc(g)+'</option>').join('')+'</select></div>'
+    +'<div class="form-group"><label class="form-label">Serie</label>'
+    +'<select class="form-select" id="ef-serie"><option value=""'+(!p.serie?' selected':'')+'>—</option>'+opts(['1','2','3','4','5','6'],p.serie).map(g=>'<option value="'+rtEsc(g)+'"'+(String(p.serie)===g?' selected':'')+'>'+rtEsc(g)+'</option>').join('')+'</select></div>'
     +'<div class="form-group"><label class="form-label">Evidenzia pilota</label>'
     +'<div style="font-size:10px;color:var(--text4);margin-bottom:8px">Puoi selezionare più opzioni · si salva subito, senza SALVA</div>'
     +'<div id="ef-hl-saved" style="font-size:11px;font-weight:800;color:#4fd69c;opacity:0;transition:opacity .3s;height:14px"></div>'+'<div class="hl-picker" id="ef-hl-picker">'
-    +'<button type="button" class="hl-option hl-foto'+(hl.indexOf("foto")>=0?' active':'')+'" data-hl="foto" aria-pressed="'+(hl.indexOf("foto")>=0)+'" onclick="toggleHL(this,\''+p.num+'\')"><i class="ic ic-hl-foto"></i><span>FOTO</span></button>'
-    +'<button type="button" class="hl-option hl-video'+(hl.indexOf("video")>=0?' active':'')+'" data-hl="video" aria-pressed="'+(hl.indexOf("video")>=0)+'" onclick="toggleHL(this,\''+p.num+'\')"><i class="ic ic-hl-video"></i><span>VIDEO</span></button>'
-    +'<button type="button" class="hl-option hl-priority'+(hl.indexOf("priority")>=0?' active':'')+'" data-hl="priority" aria-pressed="'+(hl.indexOf("priority")>=0)+'" onclick="toggleHL(this,\''+p.num+'\')"><i class="ic ic-hl-prio"></i><span>PRIORITÀ</span></button>'
+    +'<button type="button" class="hl-option hl-foto'+(hl.indexOf("foto")>=0?' active':'')+'" data-hl="foto" aria-pressed="'+(hl.indexOf("foto")>=0)+'" onclick="toggleHL(this,'+J+')"><i class="ic ic-hl-foto"></i><span>FOTO</span></button>'
+    +'<button type="button" class="hl-option hl-video'+(hl.indexOf("video")>=0?' active':'')+'" data-hl="video" aria-pressed="'+(hl.indexOf("video")>=0)+'" onclick="toggleHL(this,'+J+')"><i class="ic ic-hl-video"></i><span>VIDEO</span></button>'
+    +'<button type="button" class="hl-option hl-priority'+(hl.indexOf("priority")>=0?' active':'')+'" data-hl="priority" aria-pressed="'+(hl.indexOf("priority")>=0)+'" onclick="toggleHL(this,'+J+')"><i class="ic ic-hl-prio"></i><span>PRIORITÀ</span></button>'
     +'</div></div>'
     +'<div id="ef-extras">'+efExtrasHtml(p)+'</div>'
-    +'<button class="form-submit" onclick="updatePilot(\''+num+'\')">SALVA</button>'
-    +'<button class="form-delete" onclick="deletePilot(\''+num+'\')">Elimina pilota</button>');
+    +'<button class="form-submit" onclick="updatePilot('+J+')">SALVA</button>'
+    +'<button class="form-delete" onclick="deletePilot('+J+')">Elimina pilota</button>');
 }
 window.openEditPilot=openEditPilot;
 
@@ -6618,10 +7080,10 @@ function efExtrasHtml(p){
   let h='';
   if(hasVideo(p))h+='<div class="form-group"><label class="form-label">Durata reel</label><div style="display:flex;gap:8px">'
     +REEL_OPTS.map(([v,l])=>{const on=String(p.reel||'30')===v;
-      return'<button type="button" onclick="setPilotReelEdit(\''+p.num+'\',\''+v+'\')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
+      return'<button type="button" onclick="setPilotReelEdit('+rtJsArg(p.num)+','+rtJsArg(v)+')" style="flex:1;min-height:44px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
         +(on?'background:#e9d5a8;color:#1a160e;border:1px solid #e9d5a8':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>';}).join('')+'</div></div>';
   if(FOTO_OPTS.length&&hasFoto(p))h+='<div class="form-group"><label class="form-label">Foto</label><div style="display:flex;gap:8px;flex-wrap:wrap">'
-    +FOTO_OPTS.map(([v,l])=>'<button type="button" onclick="toggleFotoTagEdit(\''+p.num+'\',\''+v+'\')" style="min-height:44px;padding:0 12px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
+    +FOTO_OPTS.map(([v,l])=>'<button type="button" onclick="toggleFotoTagEdit('+rtJsArg(p.num)+','+rtJsArg(v)+')" style="min-height:44px;padding:0 12px;border-radius:8px;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;'
       +(fotoTagsOf(p).includes(v)?'background:#7dd3fc;color:#0b1220;border:1px solid #7dd3fc':'background:none;color:var(--text3);border:1px solid var(--border2,#444)')+'">'+l+'</button>').join('')+'</div></div>';
   return h+persToggleHtml(p.num);
 }
@@ -6650,30 +7112,40 @@ function spotCount(num){const ids=spotIds(),d=(spotDone&&spotDone[num])||{};retu
 /* 20/11/2026 (Andrea): punti di scatto anche per i piloti dei team seguiti (non aggiunti uno per uno) */
 function spotPilotOf(num){const n=String(num);const p=pilots.find(x=>String(x.num)===n);if(p)return p;
   const e=(currentEntryList||{})[n];if(!e||!followedTeamOf(n,e.team))return null;return{num:n,name:e.name||((e.lastName||'')+' '+(e.firstName||'')).trim(),team:e.team||'',cat:e.cat||''};}
-function spotPill(num){
+/* 29/11/2026: accanto alle pillole la fotocamera non c'e' piu' (e' dentro il tasto PISTA); resta solo nella riga per pilota
+   delle schede team (spotPillRaw), dove non ci sono le pillole del singolo pilota. */
+function spotPill(num){return'';}
+function spotPillRaw(num){
   if(!venueMap())return'';
   if(!spotPilotOf(num))return'';
   const[f,t]=spotCount(num),cls=!t?'none':f===t?'green':f?'orange':'red';
-  return'<button class="task-btn spot-pill '+cls+'" data-sp="'+String(num).replace(/"/g,'')+'" aria-label="Punti di scatto in pista" onclick="event.stopPropagation();openSpots(\''+num+'\')"><i class="ic ic-camera"></i>'+(t?'<span>'+f+'/'+t+'</span>':'')+'</button>';
+  return'<button class="task-btn spot-pill '+cls+'" data-sp="'+String(num).replace(/"/g,'')+'" aria-label="Punti di scatto in pista" onclick="event.stopPropagation();openSpots('+rtJsArg(num)+')"><i class="ic ic-camera"></i>'+(t?'<span>'+f+'/'+t+'</span>':'')+'</button>';
 }
 /* 20/11/2026 (Andrea): il conteggio sulla fotocamera si aggiorna subito in tutte le schermate, senza aspettare il ridisegno */
 function spotPillsRefresh(num){const sel=num!=null?'.spot-pill[data-sp="'+String(num).replace(/"/g,'')+'"]':'.spot-pill[data-sp]';
   document.querySelectorAll(sel).forEach(b=>{const n=b.getAttribute('data-sp');const[f,t]=spotCount(n),cls=!t?'none':f===t?'green':f?'orange':'red';
-    b.classList.remove('none','green','orange','red');b.classList.add(cls);let sp=b.querySelector('span');if(t){if(!sp){sp=document.createElement('span');b.appendChild(sp);}sp.textContent=f+'/'+t;}else if(sp)sp.remove();});}
+    b.classList.remove('none','green','orange','red');b.classList.add(cls);let sp=b.querySelector('span');if(t){if(!sp){sp=document.createElement('span');b.appendChild(sp);}sp.textContent=f+'/'+t;}else if(sp)sp.remove();});
+  try{pistaPillsRefresh(num);}catch(_){}}
 let _spNum=null,_spTrash=false,_spMarkMode=false;
 /* 15/11 (Andrea): la mappa e' legata al LUOGO (sede), non a campionato o organizzazione.
    venues/<chiave> = {name, aliases[], map:{vb,d,w}}: la sede si riconosce dal circuito della gara.
    Senza mappa per la sede la pillola dei punti di scatto non compare. */
 let _venues=null,_spBg=null;
-function loadSpBg(){if(_spBg!==null)return;_spBg='';ref(db,'appAssets/mapBg/img').once('value').then(sn=>{_spBg=sn.val()||'';const vp=document.getElementById('sp-vp');if(vp&&_spBg){vp.style.setProperty('--spbg','url("'+_spBg+'")');vp.classList.add('hasbg');}}).catch(()=>{});}
-function loadVenues(){if(_venues!==null)return;_venues={};ref(db,'venues').once('value').then(sn=>{_venues=sn.val()||{};try{spotsAttachVenue();}catch(_){}try{renderAll();}catch(_){}}).catch(()=>{_venues={};});}
+/* 27/11/2026 (revisione): lo sfondo arriva dal database e finisce dentro style="...": si accetta solo un'immagine vera */
+function spBgSafe(u){u=String(u||'');return /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(u)||/^https:\/\/[^\s"'()<>\\]+$/.test(u)?u:'';}
+function loadSpBg(){if(_spBg!==null)return;_spBg='';ref(db,'appAssets/mapBg/img').once('value').then(sn=>{_spBg=spBgSafe(sn.val());const vp=document.getElementById('sp-vp');if(vp&&_spBg){vp.style.setProperty('--spbg','url("'+_spBg+'")');vp.classList.add('hasbg');}}).catch(()=>{});}
+function loadVenues(){if(_venues!==null)return;_venues={};ref(db,'venues').once('value').then(sn=>{_venues=_rtNeutroVal(sn.val())||{};try{spotsAttachVenue();}catch(_){}try{renderAll();}catch(_){}}).catch(()=>{_venues={};});}
 function raceVenue(){
   const r=(typeof races!=='undefined'&&races&&races[activeRaceId])||{};const c=String(r.circuit||r.name||'').toLowerCase();
   if(!_venues||!c)return null;
   for(const k of Object.keys(_venues)){const v=_venues[k]||{};const al=[].concat(v.aliases||[]).map(a=>String(a).toLowerCase());if(al.some(a=>a&&c.indexOf(a)>=0))return Object.assign({key:k},v);}
   return null;
 }
-function venueMap(){if(_venues===null){loadVenues();return null;}const v=raceVenue();return v&&v.map&&v.map.d?v:null;}
+/* 27/11/2026 (revisione): tracciato e riquadro della mappa finiscono dentro l'SVG: solo comandi e numeri, altrimenti niente mappa */
+const _spMapOkMemo=new WeakMap();   // 28/11/2026 (Fable, notte): il controllo del tracciato (testo lungo) si fa una volta per mappa, non a ogni pillola
+function spMapOk(m){if(!m||typeof m!=='object')return false;let r=_spMapOkMemo.get(m);if(r===undefined){r=_spMapOkCalc(m);_spMapOkMemo.set(m,r);}return r;}
+function _spMapOkCalc(m){return !!(m&&typeof m.d==='string'&&/^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+eE-]+$/.test(m.d)&&/^\s*-?[\d.]+([\s,]+-?[\d.]+){3}\s*$/.test(String(m.vb||''))&&(m.w==null||isFinite(+m.w)));}
+function venueMap(){if(_venues===null){loadVenues();return null;}const v=raceVenue();return v&&spMapOk(v.map)?v:null;}
 let _spView={r:0,z:1,x:0,y:0,t:0};
 function spViewKey(){const v=venueMap();return'rt_spview_'+(v?v.key:'');}
 /* 27/11/2026 (Andrea): la pista si riapre dove era stata lasciata (zoom, rotazione, posizione), per pista e telefono.
@@ -6682,7 +7154,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)spViewSave(
 function spKeepView(){return !(userSettings&&userSettings.spotsKeepView===false);}
 function spViewSave(){try{if(!spKeepView()||!document.getElementById('sp-vp'))return;const v=_spView;localStorage.setItem(spViewKey(),JSON.stringify({r:v.r,z:v.z,x:v.x,y:v.y,t:v.t}));}catch(_){}}
 function spViewLoad(){try{if(!spKeepView())return null;const o=JSON.parse(localStorage.getItem(spViewKey())||'null');return o&&isFinite(o.z)&&isFinite(o.r)?{r:+o.r,z:+o.z,x:+o.x||0,y:+o.y||0,t:+o.t||0}:null;}catch(_){return null;}}
-function openSpots(num){spViewSave();loadSpBg();window._rtDeferRender=true;_spSize=null;_spNum=String(num);_spTrash=false;try{const _vr=((venueMap()||{}).map||{}).rot||0;_spView=spViewLoad()||{r:_vr,z:1,x:0,y:0,t:52};}catch(_){_spView={r:0,z:1,x:0,y:0,t:52};}renderSpots();}
+function openSpots(num){spViewSave();loadSpBg();window._rtDeferRender=true;_spSize=null;_spNum=String(num);_spTrash=false;try{pistaSync();}catch(_){}try{const _vr=((venueMap()||{}).map||{}).rot||0;_spView=spViewLoad()||{r:_vr,z:1,x:0,y:0,t:52};}catch(_){_spView={r:0,z:1,x:0,y:0,t:52};}renderSpots();}
 window.openSpots=openSpots;
 function spotNo(id){const sp=trackSpots[id]||{};if(sp.k)return sp.k;return spotIds().indexOf(id)+1;}
 function renderSpots(){
@@ -6691,7 +7163,7 @@ function renderSpots(){
   const h=[];
   h.push('<button class="modal-close" onclick="closeModal()"><i class="ic ic-close"></i></button>');
   h.push('<button class="sp-trash'+(_spTrash?' on':'')+'" onclick="spotsToggleTrash()" aria-label="Modalità cestino: elimina punti" aria-pressed="'+_spTrash+'"><i class="ic ic-trash"></i></button>');
-  h.push('<div class="modal-title">#'+p.num+' '+escapeHtmlSp(p.name||'')+'</div>');
+  h.push('<div class="modal-title">#'+rtEsc(p.num)+' '+escapeHtmlSp(p.name||'')+'</div>');
   h.push('<div class="sp-sub">'+(_spMarkMode?'<b style="color:#38bdf8">RIFERIMENTO</b> · tocca il punto del circuito (es. ingresso pregriglia) e dagli un nome':_spTrash?'<b style="color:#ef4444">CESTINO</b> · tocca un punto per eliminarlo per tutti i piloti':(t?'Fatti <b>'+f+'/'+t+'</b> · ':'')+'tocca la pista dove hai scattato')+'</div>');
   const w=v.map.w||10,dd=v.map.d;
   h.push('<div class="sp-vp'+(spotsOverview()?' over':'')+(_spTrash?' trash':'')+(_spView.t?' td':'')+(_spBg?' hasbg':'')+'" id="sp-vp"'+(_spBg?' style="--spbg:url(&quot;'+_spBg+'&quot;)"':'')+'><div class="sp-stage" id="sp-stage">');
@@ -6703,7 +7175,7 @@ function renderSpots(){
     +'<path d="'+dd+'" class="sp-track-line" style="stroke-width:'+Math.max(.6,w/14)+'"/>'+spotsSectorsSvg(v)+'</svg>');
   h.push('</div><button class="sp-back" onclick="event.stopPropagation();spotsBackAll()" onpointerdown="event.stopPropagation()" aria-label="Torna a tutte le curve">← CURVE</button><div class="sp-secl" id="sp-secl">'+spotsSectorsLbl(v)+'</div><div class="sp-marks" id="sp-marks">'+spotsMarksHtml(v)+'</div><div class="sp-dots" id="sp-dots">');
   ids.forEach(id=>{const on=!!d[id],n=spotNo(id);
-    h.push('<button class="sp-dot'+(on?' on':'')+'" data-id="'+id+'" aria-label="Punto '+n+(on?' fatto':' da fare')+'"><span>'+(on?'<i class="ic ic-check"></i>':n)+'</span>'+(on?'<em>'+n+'</em>':'')+'</button>');});
+    h.push('<button class="sp-dot'+(on?' on':'')+'" data-id="'+escapeHtmlSp(id)+'" aria-label="Punto '+n+(on?' fatto':' da fare')+'"><span>'+(on?'<i class="ic ic-check"></i>':n)+'</span>'+(on?'<em>'+n+'</em>':'')+'</button>');});
   h.push('</div></div>');
   h.push('<div class="sp-tools"><button class="sp-btn" onclick="spotsRotate(-30)" aria-label="Ruota a sinistra">⟲</button><button class="sp-btn" onclick="spotsRotate(30)" aria-label="Ruota a destra">⟳</button><button class="sp-btn" onclick="spotsZoom(1.4)" aria-label="Ingrandisci">＋</button><button class="sp-btn" onclick="spotsZoom(1/1.4)" aria-label="Riduci">－</button><button class="sp-btn" onclick="spotsResetView()" aria-label="Centra">⤢</button>'+(currentUserId===SERVER_OWNER?'<button class="sp-btn'+(_spMarkMode?' on':'')+'" onclick="spotsToggleMark()" aria-label="Aggiungi riferimento del circuito"><i class="ic ic-pin"></i></button>':'')+'</div>');
   h.push('<div class="sp-hint sp-hint-over">Tocca una curva per ingrandirla. ⤢ torna alla vista intera.</div>');
@@ -6725,7 +7197,7 @@ function spotsLayout(anim){
   const vp=document.getElementById('sp-vp'),st=document.getElementById('sp-stage'),v=venueMap();if(!vp||!st||!v)return;
   const W=vp.clientWidth,H=vp.clientHeight;
   if(!_spSize||_spSize.W!==W||_spSize.H!==H){
-    const vb=String(v.map.vb).split(/\s+/).map(Number),a=vb[2]/vb[3],Wf=W-16,Hf=H-16;
+    const vb=String(v.map.vb).trim().split(/[\s,]+/).map(Number),a=vb[2]/vb[3],Wf=W-16,Hf=H-16;
     const rot=((Math.round(_spView.r/90)*90)%180+180)%180===90;
     let Sw=rot?Math.min(Hf,Wf*a):Math.min(Wf,Hf*a);let Sh=Sw/a;if(!rot&&Sh>Hf){Sh=Hf;Sw=Sh*a;}if(rot&&Sh>Wf){Sh=Wf;Sw=Sh*a;}
     if(_spView.t){const k=1.02;Sw*=k;Sh*=k;}
@@ -6752,7 +7224,7 @@ function spotsOverview(){return _spView.z<SP_SEC_ZOOM;}
 let _spCurves=null;
 function spotsCurves(v){
   if(_spCurves&&_spCurves.k===v.key)return _spCurves;
-  const vb=String(v.map.vb).split(/\s+/).map(Number),[x0,y0,VW,VH]=vb,out={k:v.key,vb,list:[]};
+  const vb=String(v.map.vb).trim().split(/[\s,]+/).map(Number),[x0,y0,VW,VH]=vb,out={k:v.key,vb,list:[]};
   try{const ns='http://www.w3.org/2000/svg',sv=document.createElementNS(ns,'svg'),pa=document.createElementNS(ns,'path');
     pa.setAttribute('d',v.map.d);sv.appendChild(pa);sv.style.cssText='position:absolute;width:0;height:0;visibility:hidden';document.body.appendChild(sv);
     const L=pa.getTotalLength(),N=Math.max(60,Math.round(L/3)),pts=[];for(let i=0;i<N;i++){const q=pa.getPointAtLength(L*i/N);pts.push([q.x,q.y]);}sv.remove();
@@ -6785,7 +7257,7 @@ function spotsCurveKey(){return'rt_spcurve_'+(activeRaceId||'');}
 /* 20/11/2026 (Andrea): ogni curva ricorda come l'hai girata (rotazione, 3D, zoom, spostamento), per account e tracciato,
    di gara in gara: userSpotViews/<utente>/<sede>/<curva> */
 let _spViews={},_spViewsKey='',_spCurCurve=null,_spViewT=0;
-function spotsViewsAttach(){const v=venueMap();if(!v||!currentUserId)return;const p='userSpotViews/'+currentUserId+'/'+v.key;if(p===_spViewsKey)return;_spViewsKey=p;_spViews={};
+function spotsViewsAttach(){const v=venueMap();if(!v||!currentUserId)return;const p='userSpotViews/'+currentUserId+'/'+v.key;if(p===_spViewsKey)return;try{if(_spViewsKey)off(ref(db,_spViewsKey));}catch(_){}_spViewsKey=p;_spViews={};
   onValue(ref(db,p),sn=>{if(_spViewsKey===p)_spViews=sn.val()||{};});}
 function spotsCurveCenter(i){const v=venueMap(),cv=spotsCurves(v),c=cv.list[i];if(!c||!_spSize)return null;const[x0,y0,VW,VH]=cv.vb;const sx=_spView.x,sy=_spView.y;_spView.x=0;_spView.y=0;
   const m=spotsMatrix(_spSize.Sw,_spSize.Sh,_spSize.W,_spSize.H),q=m.transformPoint(new DOMPoint((c.cx-x0)/VW*_spSize.Sw,(c.cy-y0)/VH*_spSize.Sh,0,1));_spView.x=sx;_spView.y=sy;
@@ -6877,10 +7349,10 @@ function spotsRefresh(){
   const d=(spotDone[_spNum])||{},[f,t]=spotCount(_spNum);
   if(sub)sub.innerHTML=_spTrash?'<b style="color:#ef4444">CESTINO</b> · tocca un punto per eliminarlo per tutti i piloti':(t?'Fatti <b>'+f+'/'+t+'</b> · ':'')+'tocca la pista dove hai scattato';
   {const os=document.querySelector('#sp-stage .sp-secs'),sl=document.getElementById('sp-secl'),v=venueMap();if(os&&v){os.insertAdjacentHTML('afterend',spotsSectorsSvg(v));os.remove();}if(sl&&v)sl.innerHTML=spotsSectorsLbl(v);}
-  dl.innerHTML=spotIds().map(id=>{const on=!!d[id],n=spotNo(id);return'<button class="sp-dot'+(on?' on':'')+'" data-id="'+id+'" aria-label="Punto '+n+(on?' fatto':' da fare')+'"><span>'+(on?'<i class="ic ic-check"></i>':n)+'</span>'+(on?'<em>'+n+'</em>':'')+'</button>';}).join('');
+  dl.innerHTML=spotIds().map(id=>{const on=!!d[id],n=spotNo(id);return'<button class="sp-dot'+(on?' on':'')+'" data-id="'+escapeHtmlSp(id)+'" aria-label="Punto '+n+(on?' fatto':' da fare')+'"><span>'+(on?'<i class="ic ic-check"></i>':n)+'</span>'+(on?'<em>'+n+'</em>':'')+'</button>';}).join('');
   spotsLayout(false);
 }
-function spotsMarksHtml(v){const mk=(v&&v.marks)||{};return Object.keys(mk).map(k=>'<span class="sp-mark" data-mid="'+k+'"><i><i class="ic ic-pin"></i></i>'+escapeHtmlSp(mk[k].n||'')+'</span>').join('');}
+function spotsMarksHtml(v){const mk=(v&&v.marks)||{};return Object.keys(mk).map(k=>'<span class="sp-mark" data-mid="'+escapeHtmlSp(k)+'"><i><i class="ic ic-pin"></i></i>'+escapeHtmlSp(mk[k].n||'')+'</span>').join('');}
 function spotsToggleMark(){_spMarkMode=!_spMarkMode;renderSpots();}
 window.spotsToggleMark=spotsToggleMark;
 function spotsAddMark(cx,cy){const v=venueMap();if(!v)return;const q=spotsToMap(cx,cy);const n=prompt('Nome del riferimento (es. Ingresso pregriglia). Vuoto = annulla');
@@ -6898,7 +7370,7 @@ function spotsAddAt(cx,cy){
   trackSpots[id]={x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10,o:Date.now(),k:k};
   if(!spotDone[_spNum])spotDone[_spNum]={};spotDone[_spNum][id]=1;
   try{if(navigator.vibrate)navigator.vibrate(12);}catch(_){}
-  spotsSave();window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
+  spotsSave();try{pistaSync();}catch(_){}window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
 }
 window.spotsAddAt=spotsAddAt;
 function spotsTap(id){
@@ -6913,7 +7385,7 @@ function spotsTap(id){
     if(spotDone[_spNum][id])delete spotDone[_spNum][id];else spotDone[_spNum][id]=1;
     try{if(navigator.vibrate)navigator.vibrate(12);}catch(_){}
   }
-  spotsSave();window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
+  spotsSave();try{pistaSync();}catch(_){}window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
 }
 window.spotsTap=spotsTap;
 
@@ -6929,7 +7401,7 @@ function hlClassOf(hl){hl=Array.isArray(hl)?hl:[];const f=hl.indexOf('foto')>=0,
 window.toggleHL=toggleHL;
 
 function toggleEliminated(num){
-  const p=pilots.find(x=>x.num===num);if(!p)return;
+  const p=pilots.find(x=>String(x.num)===String(num));if(!p)return;
   p.eliminated=!p.eliminated;
   saveAll();
   openEditPilot(num);
@@ -6937,7 +7409,7 @@ function toggleEliminated(num){
 window.toggleEliminated=toggleEliminated;
 
 function updatePilot(num){
-  const p=pilots.find(x=>x.num===num);if(!p)return;
+  const p=pilots.find(x=>String(x.num)===String(num));if(!p)return;
   p.name=document.getElementById('ef-name').value.trim().toUpperCase();
   p.team=document.getElementById('ef-team').value.trim().toUpperCase();
   p.cat=document.getElementById('ef-cat').value;
@@ -6952,8 +7424,10 @@ function updatePilot(num){
 window.updatePilot=updatePilot;
 
 function deletePilot(num){
+  // 27/11/2026 (revisione): guardando un altro utente non si rimuove niente (prima spariva solo in locale e cambiava il conteggio della gara)
+  if(window._rtViewAs){try{showToast('Sola lettura: stai guardando '+String(window._rtViewAs).toUpperCase());}catch(_){}return;}
   if(!confirm('Eliminare?'))return;
-  pilots=pilots.filter(p=>p.num!==num);
+  num=String(num);pilots=pilots.filter(p=>String(p.num)!==num);
   delete statuses[num];delete trackStatus[num];delete notes[num];
   const u={};u['races_index/'+activeRaceId+'/pilotCount']=pilots.length;update(ref(db),u);
   saveAll();closeModal();
