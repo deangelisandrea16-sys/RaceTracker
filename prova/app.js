@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0925';
+var RT_JS_BUILD='2026-11-29-0940';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -5696,10 +5696,19 @@ function riskData(extra){
     rows.filter(r=>myNums.has(r.num)).forEach(r=>{
       let need=null;
       if(r.left>0){for(let p=field;p>=1;p--){const mine=r.pts+rkPts(p)*r.left;let rank=1;rows.forEach(o=>{if(o!==r&&o.pts+o.avg*o.left<mine)rank++;});if(rank<=cut){need=p;break;}}}
-      const status=r.left===0?(r.rank<=cut?'safe':'out'):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
-      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-Z]-[A-Z]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
       let _ah=0;const _worst=list.length+2;rows.forEach(o=>{if(o!==r&&o.pts+_worst*o.left<r.pts)_ah++;});
-      out.push({sureOut:_ah>=cut,cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
+      /* 29/11/2026 (Andrea: "correggi"): chi ha finito le sue gare ed e' oltre il taglio NON e' fuori finche' davanti ha
+         avversari che devono ancora correre (i loro punti possono solo salire: es. prefinale A finita, B da correre; #785 OK-NJ
+         37esimo e "100% fuori", poi 28esimo). Prima veniva dato fuori dalla posizione del momento. Ora: fuori solo se e' certo
+         (sureOut); altrimenti "in bilico" con una stima = probabilita' che abbastanza di quegli avversari gli finiscano dietro. */
+      let pendPct=null;
+      if(r.left===0&&r.rank>cut&&_ah<cut){const k=r.rank-cut;let m=0,v=0,np=0;
+        rows.forEach(o=>{if(o===r||!o.left||o.pts>=r.pts)return;np++;
+          const sd=(field/4)*Math.sqrt(o.left),p=1-_ncdf((r.pts-o.pts-o.avg*o.left)/sd);m+=p;v+=p*(1-p);});
+        if(np){const pin=1-_ncdf((k-0.5-m)/Math.sqrt(Math.max(v,1e-6)));pendPct=Math.round(Math.min(99,Math.max(1,(1-pin)*100)));}}
+      const status=r.left===0?(r.rank<=cut?'safe':(pendPct!==null?'risk':'out')):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
+      const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-Z]-[A-Z]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
+      out.push({sureOut:_ah>=cut,pend:pendPct!==null,pendPct,cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
     });
   });
   return out;
@@ -5716,6 +5725,7 @@ function riskSafeBlock(d,esc){
 function _ncdf(z){const t=1/(1+0.2316419*Math.abs(z)),d=0.3989423*Math.exp(-z*z/2);let pr=d*t*(0.3193815+t*(-0.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return z>0?1-pr:pr;}
 function riskPct(x){
   if(x.status==='out')return 100;
+  if(x.pend&&x.pendPct!=null)return x.pendPct;
   if(!x.left)return x.status==='safe'?0:100;
   if(x.need==null)return 100;
   const field=Math.ceil((x.n||40)/2)+2,ps=(x.poss||[]).filter(v=>v>0),k=ps.length;
@@ -5854,6 +5864,7 @@ function renderRiskList(){
         const nx=riskNext(x);const many=x.left>1;
         const t=x.status==='out'?(x.left?'Fuori dalla finale anche vincendo (stima)':'Fuori dalla finale (stima)')
           :x.status==='safe'?(x.left?(x.need>=Math.ceil(x.n/2)+2?'In finale anche arrivando ultimo (stima)':'In finale se arriva almeno P'+x.need+(many?' di media':'')+' (stima)'):'In finale (stima)')
+          :x.pend?'In bilico per la <b>FINALE</b>: dipende da chi deve ancora correre (stima)'
           :'Rischia la <b>FINALE</b>: deve arrivare almeno <b>P'+x.need+'</b> '+(many?'di media nelle '+x.left+' gare che mancano':nx.art);
         const _pp=pilots.find(p=>String(p.num)===String(x.num));const _pg=_pp?pfOf(_pp):'';
         const sub=(_pg?'<span style="color:#22c55e;font-weight:800">In prefinale '+_pg+' (ufficiale)</span> · ':'')+(x.left?'Manca: '+riskLeftTxt(x)+(nx.when?' · prossima '+rtEsc(nx.label)+' '+nx.when:''):'Gare finite')+' · '+x.pts+' punti';
