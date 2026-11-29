@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1205';
+var RT_JS_BUILD='2026-11-29-1300';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -5997,7 +5997,12 @@ function ltRetBadge(r){if(!r)return'';const race=r.race!==undefined?r.race:ltIsR
   if(race||r.t==='so')return''; // 14/11/2026: in gara basta la croce rossa nella posizione, niente pillola USCITO
   const tx=race?'':(r.t==='ss'?'<i class="ic ic-redflag"></i> FERMO IN PISTA':'AI BOX');
   return' <span class="lt-ret'+(r.t==='si'&&!race?' box':'')+'">'+tx+'</span>';}
-function apexGridDirty(){ltScanRet();if(_ltRenderT)return;_ltRenderT=setTimeout(()=>{_ltRenderT=null;renderLtMyTable();try{renderApexDyn();}catch(e){}if(ltFullOn)renderLtFull();},100);}
+/* 29/11/2026 (Andrea, prova online: "ci mette ancora tantissimo da quando la apro a funzionare nel live"): misurato sul sito,
+   il controllo dei ritirati (ltScanRet) girava a OGNI casella cambiata della classifica: 2,8 ms l'una, 4.448 caselle per
+   recuperare una finale = 12 secondi prima di vedere il live (e una quarantina di ms a ogni novita' in gara). Ora gira una
+   volta sola alla fine di ogni blocco di novita' (apexParse): lo stato che controlla e' lo stesso, quello finale. */
+let _apexBatch=0,_apexScanPend=false;
+function apexGridDirty(){if(_apexBatch)_apexScanPend=true;else ltScanRet();if(_ltRenderT)return;_ltRenderT=setTimeout(()=>{_ltRenderT=null;renderLtMyTable();try{renderApexDyn();}catch(e){}if(ltFullOn)renderLtFull();},100);}
 // ── Classifica live a schermo intero (solo classifica + giro, niente barre) ──
 let ltFullOn=false,ltWake=null;const ltFullPrev={},ltFullMv={};
 function openLtFull(){
@@ -6413,6 +6418,11 @@ function renderLtMyTable(){
 }
 window.renderLtMyTable=renderLtMyTable;
 function apexParse(txt){
+  _apexBatch++;
+  try{return _apexParse0(txt);}
+  finally{_apexBatch--;if(!_apexBatch&&_apexScanPend){_apexScanPend=false;try{ltScanRet();}catch(e){}}}
+}
+function _apexParse0(txt){
   let changed=false;
   txt.split('\n').forEach(line=>{
     const p=line.split('|');const k=p[0];const v=p.slice(2).join('|');
