@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0910';
+var RT_JS_BUILD='2026-11-29-0925';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4578,13 +4578,14 @@ function renderSchedule(){
     x.waiting.forEach(p=>{const n=String(p.num);if(_mineSet.has(n))return;_tCat[n]=p.cat;const u=(_unc[n]=_unc[n]||{});const k=[_sess,sl.type].join('|');if(!(k in u))u[k]=i;});
   });});
   const _lastDay=activeDay===currentDays[currentDays.length-1]&&currentFinals.length;
+  let _mout=new Set();if(_lastDay){try{_mout=riskOutSet(Object.keys(_tCat));}catch(e){}}
   const _fdm={};const _fdec=cat=>{const c=canonCat(cat);return (c in _fdm)?_fdm[c]:(_fdm[c]=finalDecided(c));};
   if(_lastDay){Object.keys(_tCat).forEach(n=>{const e=(currentEntryList||{})[n]||{};if(e.eliminated)return;
     if(!currentFinals.find(x=>canonCat(x.cat)===canonCat(_tCat[n])))return;
-    if(e.inFinal)_finIn[n]=1;else if(!_fdec(_tCat[n])){const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
+    if(e.inFinal)_finIn[n]=1;else if(!_fdec(_tCat[n])&&!_mout.has(String(n))){const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
   if(_lastDay){pilots.forEach(p=>{if(p.eliminated)return;const f=currentFinals.find(x=>canonCat(x.cat)===canonCat(p.cat));if(!f)return;
     const decided=_fdec(p.cat);
-    if(p.inFinal||((currentEntryList||{})[p.num]||{}).inFinal===true)_finIn[p.num]=1;else if(!decided){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
+    if(p.inFinal||((currentEntryList||{})[p.num]||{}).inFinal===true)_finIn[p.num]=1;else if(!decided&&!_mout.has(String(p.num))){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
   const runLabel=(num,i)=>{const l=_runs[num]||[];const u=Object.values(_unc[num]||{});
     const fin=_finIn[num]?1:0;const tot=l.length+fin;const unk=u.length>0;
     const k=i>=1e6?l.length+1:l.indexOf(i)+1;if(i<1e6&&!k)return'';
@@ -5661,10 +5662,22 @@ const rkPts=p=>{p=parseInt(p);return isNaN(p)?null:(p===1?0:p);};
 function riskCutOf(cat,n){const v=riskCutCfg[cat];if(v===0||v==='0')return 0;if(v)return+v;return n>=37?36:0;}
 /* 14/11/2026: formati senza prefinali (es. Rotax Grand Finals: manche → finale). Si guarda il programma della gara. */
 function catHasPF(cat){try{const c=canonCat(cat);return(currentDays||[]).some(d=>Object.values(currentSchedule[d]||{}).some(s=>s&&s.type==='prefinal'&&canonCat(s.cat)===c));}catch(e){return true;}}
-function riskData(){
+/* 29/11/2026 (Andrea: "mi basta che chi matematicamente non arriva in finale mostri 1/1"): numeri dei piloti (miei + quelli
+   passati in piu', es. dei team seguiti) che per il conteggio del rischio non entrano piu' in finale. Stesso conteggio del
+   triangolo e dell'anello (riskData), nessuna regola nuova:
+   - gli resta da correre: fuori se nemmeno arrivando primo in tutto rientra nel taglio (il 100% che si vede gia' nell'app);
+   - ha finito le sue gare: fuori solo se e' CERTO, cioe' se almeno <taglio> avversari gli restano davanti anche arrivando
+     ultimi in tutto quello che gli resta (sureOut). Con un'altra prefinale ancora da correre, nel dubbio non e' fuori. */
+function riskOutSet(extra){
+  const out=new Set();
+  try{riskData(extra).forEach(x=>{if(x.none||!x.cut)return;if(x.left>0?x.need===null:x.sureOut===true)out.add(String(x.num));});}catch(e){}
+  return out;
+}
+function riskData(extra){
   const byCat={};
   Object.entries(currentEntryList||{}).forEach(([num,e])=>{if(!e||!e.cat)return;(byCat[e.cat]=byCat[e.cat]||[]).push([num,e]);});
   const myNums=new Set(pilots.map(p=>String(p.num)));const out=[];
+  try{if(extra)extra.forEach(n=>myNums.add(String(n)));}catch(e){}
   Object.entries(byCat).forEach(([cat,list])=>{
     const cut=riskCutOf(cat,list.length);
     // 15/11/2026: ritirato / non classificato ('—') = gara fatta, punti da ultimo (prima risultava 'manca')
@@ -5685,7 +5698,8 @@ function riskData(){
       if(r.left>0){for(let p=field;p>=1;p--){const mine=r.pts+rkPts(p)*r.left;let rank=1;rows.forEach(o=>{if(o!==r&&o.pts+o.avg*o.left<mine)rank++;});if(rank<=cut){need=p;break;}}}
       const status=r.left===0?(r.rank<=cut?'safe':'out'):(need===null?'out':need>=Math.ceil(field*0.8)?'safe':'risk');
       const _res=r.e.result||{};const poss=Object.keys(_res).filter(k=>/^[A-Z]-[A-Z]$|^H\d$|^PF-/.test(k)).map(k=>parseInt(_res[k])).filter(v=>v>0);
-      out.push({cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
+      let _ah=0;const _worst=list.length+2;rows.forEach(o=>{if(o!==r&&o.pts+_worst*o.left<r.pts)_ah++;});
+      out.push({sureOut:_ah>=cut,cat,cut,poss,heatsLeft:r.heatsLeft,pfDone:r.pfDone,pf:String(r.e.prefinal||'').toUpperCase(),num:r.num,name:(pilots.find(p=>String(p.num)===r.num)||{}).name||((r.e.lastName||'')+' '+(r.e.firstName||'')).trim(),pts:r.pts,rank:r.rank,left:r.left,need,status,n:list.length});
     });
   });
   return out;
