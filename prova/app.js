@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0525';
+var RT_JS_BUILD='2026-11-29-0805';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1701,7 +1701,8 @@ function toggleTask(num,task){
   pillSave('statuses',statuses);
   if(activeTab==='livetiming'){ // nel Live cambia solo il colore della pillola: niente ridisegno della pagina
     const st=statuses[num][task];
-    document.querySelectorAll('button.task-btn').forEach(b=>{if(b.getAttribute('onclick')==="toggleTask('"+num+"','"+task+"')")b.className='task-btn '+st;});
+    const k=_pillKey("toggleTask('"+num+"','"+task+"')");
+    document.querySelectorAll('button.task-btn').forEach(b=>{if(_pillKey(b.getAttribute('onclick'))===k)b.className='task-btn '+st;});
     return;
   }
   pillPaint("toggleTask('"+num+"','"+task+"')",statuses[num][task]);
@@ -1710,9 +1711,14 @@ function toggleTask(num,task){
 window.toggleTask=toggleTask;
 /* 19/11/2026 (Andrea): "quando premo una pillola c'e' un attimo di lag". La pillola cambia colore subito (solo il suo DOM);
    il ridisegno della scheda (filtri, conteggi) parte dopo, uno solo anche con piu' tocchi di fila. */
+/* 29/11/2026 (Andrea, prova online: "le pillole non cambiano colore cliccandole"): i pulsanti ora nascono con rtJsArg
+   (virgolette doppie), mentre qui si cercava l'onclick con le virgolette semplici: il colore cambiava solo secondi dopo,
+   al ridisegno. Il confronto non dipende piu' dal tipo di virgolette. */
+function _pillKey(x){return String(x==null?'':x).replace(/&quot;/g,'"').replace(/["']/g,"'");}
 function pillPaint(onclickStr,st){
+  const k=_pillKey(onclickStr);
   document.querySelectorAll('[onclick]').forEach(b=>{
-    if(b.getAttribute('onclick')!==onclickStr)return;
+    if(_pillKey(b.getAttribute('onclick'))!==k)return;
     STATUS_CYCLE.forEach(c=>b.classList.remove(c));b.classList.add(st);
   });
 }
@@ -4731,7 +4737,10 @@ window.setDay=setDay;
 
 function scrollToNow(){
   const nowEl=document.getElementById('slot-now');
-  if(nowEl){rtScrollCenter(nowEl);return;}
+  /* 29/11/2026 (Andrea, prova online: "il tasto ORA riporta a 'ora' di scatto"): al tocco si torna con l'animazione, come
+     nell'app vera; se la pagina cambia altezza mentre scorre e non arriva al centro, si corregge (sempre animato, max 2 volte). */
+  if(nowEl){let n=0;const go=()=>{try{nowEl.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){return;}
+      setTimeout(()=>{const q=nowEl.getBoundingClientRect();if(Math.abs((q.top+q.bottom)/2-innerHeight/2)>60&&++n<3)go();},900);};go();return;}
   const sc=document.getElementById('schedule-content');
   if(sc){sc.scrollIntoView({behavior:'smooth',block:'start'});}
   else{window.scrollTo({top:0,behavior:'smooth'});}
