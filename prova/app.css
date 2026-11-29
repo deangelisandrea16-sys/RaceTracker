@@ -995,3 +995,10 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
    la pista attiva) la pagina cambiava altezza di oltre 1000 px sotto il dito. Si torna al comportamento dell'app vera.
 #schedule-content>.card{content-visibility:auto;contain-intrinsic-size:auto 220px}
 #pilots-list>.card,#entry-list-content>*{content-visibility:auto;contain-intrinsic-size:auto 200px} */
+
+/* 29/11/2026 (Andrea, prova online: "ho scorso velocemente il programma e ha fatto fatica a renderizzarsi"): tolta la sfocatura
+   dello sfondo dalle barre sempre a schermo (testata, barra in basso, tasti ORA/su/giu'). A ogni fotogramma di scorrimento il
+   telefono doveva risfocare tutto quello che passa sotto. Stesso colore del tema, pieno invece che trasparente. */
+.header,.tabbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}
+.fab-now,.fab-top{-webkit-backdrop-filter:none;backdrop-filter:none}
+.fab-top{background:rgba(29,29,34,.94)!important}

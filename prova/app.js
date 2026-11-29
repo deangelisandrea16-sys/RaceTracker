@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0855';
+var RT_JS_BUILD='2026-11-29-0910';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4729,7 +4729,15 @@ function renderSchedule(){
     html+='<div class="miss-chips" style="display:flex;gap:6px;flex-wrap:wrap">'+chips+'</div>';
     html+='<div style="font-size:10px;color:var(--text4);text-align:center;padding:6px 0 2px">verde = completati sui '+tot+' tuoi piloti</div>';
   }
-  el.innerHTML=awardsStrip(activeDay)+partitoBar(slotsArr,currentIdx,_ds)+(html||'<div class="empty-state"><p>Nessun tuo pilota in questa giornata</p></div>');
+  /* 29/11/2026 (Andrea: "ho scorso velocemente il programma e ha fatto fatica a renderizzarsi"): se il Programma da disegnare
+     e' identico a quello gia' a schermo la pagina non si tocca. Prima ogni novita' del live rifaceva tutte le schede anche quando
+     non cambiava niente (misurato: 1 ridisegno su 1 identico), e il telefono doveva ridipingere tutto mentre si scorreva.
+     Si salta solo se sono uguali SIA il testo da disegnare SIA quello che c'e' davvero a schermo (se qualcuno ha toccato la
+     pagina nel frattempo si ridisegna come prima). */
+  const _h=awardsStrip(activeDay)+partitoBar(slotsArr,currentIdx,_ds)+(html||'<div class="empty-state"><p>Nessun tuo pilota in questa giornata</p></div>');
+  let _same=false;try{_same=el._rtSrc===_h&&el._rtDom!=null&&el.innerHTML===el._rtDom;}catch(e){}
+  if(!_same){el.innerHTML=_h;el._rtSrc=_h;try{el._rtDom=el.innerHTML;}catch(e){el._rtDom=null;}}
+  else window._rtProgSkip=(window._rtProgSkip||0)+1;
   const fab=document.getElementById('fab-now');if(fab)fab.classList.add('visible');
   const fabTop=document.getElementById('fab-top');if(fabTop)fabTop.classList.add('visible');
   const fabBot=document.getElementById('fab-bottom');if(fabBot)fabBot.classList.add('visible');
