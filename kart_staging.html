@@ -42,11 +42,11 @@ html,body{background:#0a0a0b}
 <link rel="icon" type="image/png" sizes="16x16" href="icons/rt2-16.png">
 <link rel="shortcut icon" href="favicon.ico">
 <script>/* 14/11/2026: la copia di prova ha icona, nome e manifest propri (stessa icona in blu), cosi' a colpo d'occhio non si confonde con l'app vera. Stesso file: nell'app vera questo blocco non fa nulla. */
-(function(){if(location.pathname.indexOf('kart_staging')<0)return;document.title='RT PROVA';
+(function(){if(location.pathname.indexOf('kart_staging')<0)return;document.title='RT ONLINE';
 var q=function(s){return document.querySelector(s);};
-q('link[rel="apple-touch-icon"]').href='icons/prova-180.png';
-document.querySelectorAll('link[rel="icon"],link[rel="shortcut icon"]').forEach(function(l){l.href='icons/prova-32.png';});
-var t=q('meta[name="apple-mobile-web-app-title"]');if(t)t.content='RT Prova';})();</script>
+q('link[rel="apple-touch-icon"]').href='icons/online-180.png';
+document.querySelectorAll('link[rel="icon"],link[rel="shortcut icon"]').forEach(function(l){l.href='icons/online-32.png';});
+var t=q('meta[name="apple-mobile-web-app-title"]');if(t)t.content='RT Online';})();</script>
 <script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}</script>
 <link rel="stylesheet" href="prova/app.css?v=2026-11-29-0805">
 </head>
