@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1040';
+var RT_JS_BUILD='2026-11-29-1045';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1708,7 +1708,9 @@ function slotFilterLabel(slot){
    rosso nessun punto segnato, arancione alcuni, verde tutti. Lo stato PISTA salvato segue i punti (pistaSync) cosi' conteggi
    e filtri restano giusti; chi non ha punti segnati tiene lo stato che aveva. Senza mappa PISTA resta com'era. */
 function pistaMerged(num){try{return !!(venueMap()&&spotPilotOf(num));}catch(e){return false;}}
-function pistaState(num){const c=spotCount(num),f=c[0],t=c[1];return{f,t,st:f>0?(f===t?'green':'orange'):(((statuses[num]||{}).PISTA)||'red')};}
+/* 29/11/2026 10:40 (Andrea: "Weiland ne ha zero e appare verde, non va bene"): se l'operatore ha dei punti, il colore viene SOLO
+   dai punti (zero = rosso), mai dallo stato messo a mano prima. Solo chi non ha nessun punto definito tiene lo stato che aveva. */
+function pistaState(num){const c=spotCount(num),f=c[0],t=c[1];return{f,t,st:t>0?(f>0?(f===t?'green':'orange'):'red'):(((statuses[num]||{}).PISTA)||'red')};}
 function pistaBtn(num,base,readonly){const x=pistaState(num);
   return'<button class="task-btn pista-pill '+x.st+'" data-pista="'+String(num).replace(/"/g,'')+'" '+((base||readonly)?'style="'+(base||'')+(readonly?'cursor:default;pointer-events:none':'')+'" ':'')
     +'aria-label="Pista: punti di scatto"'+(readonly?'':' onclick="event.stopPropagation();openSpots('+rtJsArg(num)+')"')+'>PISTA'+(x.t?' <span class="pp-n">'+x.f+'/'+x.t+'</span>':'')+'</button>';}
@@ -1717,9 +1719,11 @@ function pistaPillsRefresh(num){const sel=num!=null?'.pista-pill[data-pista="'+S
     b.classList.remove('green','orange','red');b.classList.add(x.st);let sp=b.querySelector('.pp-n');
     if(x.t){if(!sp){b.appendChild(document.createTextNode(' '));sp=document.createElement('span');sp.className='pp-n';b.appendChild(sp);}sp.textContent=x.f+'/'+x.t;}else if(sp)sp.remove();});}
 function pistaSync(){let ch=false;const ids=spotIds(),t=ids.length,cur=_spNum!=null?String(_spNum):'';
+  if(!t)return; // nessun punto definito: gli stati messi a mano non si toccano
+  // tutti i piloti (miei e dei team seguiti con uno stato o dei punti): lo stato salvato deve dire quello che il tasto mostra
   const nums=new Set(Object.keys(spotDone||{}));if(cur)nums.add(cur);
+  try{pilots.forEach(p=>nums.add(String(p.num)));Object.keys(statuses||{}).forEach(n=>{if((statuses[n]||{}).PISTA)nums.add(String(n));});}catch(_){}
   nums.forEach(n=>{const d=(spotDone||{})[n]||{},f=ids.filter(i=>d[i]).length;
-    if(!f&&n!==cur)return; // nessun punto segnato e non e' il pilota aperto: resta lo stato che aveva
     if(!spotPilotOf(n))return;
     const st=f>0?(f===t?'green':'orange'):'red';
     if(!statuses[n])statuses[n]={};if(statuses[n].PISTA!==st){statuses[n].PISTA=st;ch=true;}});
@@ -7104,7 +7108,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)spViewSave(
 function spKeepView(){return !(userSettings&&userSettings.spotsKeepView===false);}
 function spViewSave(){try{if(!spKeepView()||!document.getElementById('sp-vp'))return;const v=_spView;localStorage.setItem(spViewKey(),JSON.stringify({r:v.r,z:v.z,x:v.x,y:v.y,t:v.t}));}catch(_){}}
 function spViewLoad(){try{if(!spKeepView())return null;const o=JSON.parse(localStorage.getItem(spViewKey())||'null');return o&&isFinite(o.z)&&isFinite(o.r)?{r:+o.r,z:+o.z,x:+o.x||0,y:+o.y||0,t:+o.t||0}:null;}catch(_){return null;}}
-function openSpots(num){spViewSave();loadSpBg();window._rtDeferRender=true;_spSize=null;_spNum=String(num);_spTrash=false;try{const _vr=((venueMap()||{}).map||{}).rot||0;_spView=spViewLoad()||{r:_vr,z:1,x:0,y:0,t:52};}catch(_){_spView={r:0,z:1,x:0,y:0,t:52};}renderSpots();}
+function openSpots(num){spViewSave();loadSpBg();window._rtDeferRender=true;_spSize=null;_spNum=String(num);_spTrash=false;try{pistaSync();}catch(_){}try{const _vr=((venueMap()||{}).map||{}).rot||0;_spView=spViewLoad()||{r:_vr,z:1,x:0,y:0,t:52};}catch(_){_spView={r:0,z:1,x:0,y:0,t:52};}renderSpots();}
 window.openSpots=openSpots;
 function spotNo(id){const sp=trackSpots[id]||{};if(sp.k)return sp.k;return spotIds().indexOf(id)+1;}
 function renderSpots(){
