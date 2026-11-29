@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0020';
+var RT_JS_BUILD='2026-11-29-0110';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1448,12 +1448,15 @@ function _catColAscolta(){
   _catColRaw=raw;const org=_catK(raw);
   if(org===_catColOrg)return;
   try{if(_catColOff)_catColOff();}catch(e){}
-  _catColOrg=org;_catColCat=null;_catColVer++;_catColOff=null;
+  _catColOrg=org;_catColCat=null;_catColVer++;_catColOff=null;try{window._rtCatNomiOrg=null;}catch(e){}
   if(!org)return;
-  try{const r=ref(db,['catalogo/',org,'/colori'].join(''));
-    onValue(r,s=>{const v=s.val()||null;if(JSON.stringify(v)===JSON.stringify(_catColCat))return;
-      const prima=JSON.stringify([..._catMappa().entries()]);_catColCat=v;_catColVer++;
-      if(JSON.stringify([..._catMappa().entries()])!==prima){try{renderAll();}catch(e){}}});   // si ridisegna solo se un colore cambia davvero
+  try{const r=ref(db,['catalogo/',org].join(''));
+    onValue(r,s=>{const t=s.val(),v=(t&&typeof t==='object'&&t.colori)||null,nm=(t&&typeof t==='object'&&t.nomi&&typeof t.nomi==='object')?t.nomi:null;let cambia=false;
+      if(JSON.stringify(nm)!==JSON.stringify(window._rtCatNomiOrg||null)){window._rtCatNomiOrg=nm;cambia=true;}   // nomi ricordati per l'organizzatore (li usa canonCat)
+      if(JSON.stringify(v)!==JSON.stringify(_catColCat)){
+        const prima=JSON.stringify([..._catMappa().entries()]);_catColCat=v;_catColVer++;
+        if(JSON.stringify([..._catMappa().entries()])!==prima)cambia=true;}                                    // si ridisegna solo se qualcosa cambia davvero
+      if(cambia){try{renderAll();}catch(e){}}});
     _catColOff=()=>{try{off(r);}catch(e){}};}catch(e){}
 }
 var _catMapEl=null,_catMapSig=null,_catMapVer=-1,_catMapM=new Map();
@@ -1561,10 +1564,10 @@ function _catIndex(){
 /* 28/11/2026 (Fable, notte): canonCat viene chiamata centinaia di migliaia di volte a ogni ridisegno (pilota x turno). La versione
    dall'entry list rifaceva ogni volta i conti (elenco delle chiavi dell'entry list, accenti): Programma con 418 piloti da 0,17 s
    a 1,0 s. Ora il risultato si ricorda per ogni nome finche' entry list e catMap non cambiano: stessa risposta, senza rifare i conti. */
-var _catMemo=new Map(),_catMemoEl=null,_catMemoSig=null,_catMemoMap=null;
+var _catMemo=new Map(),_catMemoEl=null,_catMemoSig=null,_catMemoMap=null,_catMemoOrg=null;
 function canonCat(c){
-  var el=currentEntryList,sig=window._rtElSig,mp=window._rtCatMap;
-  if(el!==_catMemoEl||sig!==_catMemoSig||mp!==_catMemoMap){_catMemo=new Map();_catMemoEl=el;_catMemoSig=sig;_catMemoMap=mp;}
+  var el=currentEntryList,sig=window._rtElSig,mp=window._rtCatMap,no=window._rtCatNomiOrg;
+  if(el!==_catMemoEl||sig!==_catMemoSig||mp!==_catMemoMap||no!==_catMemoOrg){_catMemo=new Map();_catMemoEl=el;_catMemoSig=sig;_catMemoMap=mp;_catMemoOrg=no;}
   var k=c==null?'':c,r=_catMemo.get(k);
   if(r===undefined){r=_canonCatEl(c);_catMemo.set(k,r);}
   return r;
@@ -1576,6 +1579,9 @@ function _canonCatEl(c){
   var m=(window._rtCatMap||{})[n];if(m&&ix.perN[_catN(m)])return _catN(m);
   var cand=ix.perVecchia[_canonCatNomi(c)]||[];
   if(cand.length===1)return cand[0];
+  /* 29/11/2026 (Fable): nome riconosciuto in un'altra gara dello stesso organizzatore (catalogo/<ORG>/nomi). Suggerimento debole:
+     si guarda solo qui, dopo l'entry list, gli abbinamenti verificati in questa gara e le regole di prima. */
+  var o=(window._rtCatNomiOrg||{})[n];if(typeof o==='string'&&_catN(o)!==n&&ix.perN[_catN(o)])return _catN(o);
   if(cand.length>1&&!_catAvvisi[n]){_catAvvisi[n]=1;try{dlog(['Categoria "',String(c),'" non abbinata: somiglia a piu\' categorie dell\'entry list (',cand.map(function(k){return ix.perN[k];}).join(', '),'). Nessuna fusione.'].join(''),'warn');}catch(e){}}
   return n;
 }

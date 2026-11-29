@@ -42,17 +42,19 @@ check('limite: stesso numero piu\' basso in due categorie: decide il nome', JSON
 // ── nell'app: catalogo che arriva dal database ──
 const B = nuova(); B.currentEntryList = WSK; B.races = { g: { org: 'WSK' } }; B.window._rtElSig = 1;
 const prima = ['KZ2', 'OK', 'MINI U10', 'OKN'].map(c => B.catClass(c)).join(' ');
-check('app: prima che arrivi il catalogo calcola da sola gli stessi colori', prima === 'cat-kz2 cat-ok cat-u10 cat-okn' && B.ascolti.length === 1 && B.ascolti[0].p === 'catalogo/WSK/colori', prima + ' · ascolto ' + (B.ascolti[0] || {}).p);
-B.ascolti[0].cb({ val: () => ({ KZ2: 0, OK: 1, OKJ: 2, MINIU10: 3, MINIGR3: 4, OKNJ: 5, OKN: 6 }) });
+check('app: prima che arrivi il catalogo calcola da sola gli stessi colori', prima === 'cat-kz2 cat-ok cat-u10 cat-okn' && B.ascolti.length === 1 && B.ascolti[0].p === 'catalogo/WSK', prima + ' · ascolto ' + (B.ascolti[0] || {}).p);
+B.ascolti[0].cb({ val: () => ({ colori: { KZ2: 0, OK: 1, OKJ: 2, MINIU10: 3, MINIGR3: 4, OKNJ: 5, OKN: 6 } }) });
 check('app: il catalogo arriva uguale al calcolo: nessun colore cambia, nessun ridisegno', B.ridisegni === 0 && ['KZ2', 'OK', 'MINI U10', 'OKN'].map(c => B.catClass(c)).join(' ') === prima, 'ridisegni ' + B.ridisegni);
-B.ascolti[0].cb({ val: () => ({ KZ2: 9, OK: 1 }) });
+B.ascolti[0].cb({ val: () => ({ colori: { KZ2: 9, OK: 1 } }) });
 check('app: il catalogo dice un colore diverso: vale il catalogo, un solo ridisegno', B.catClass('KZ2') === PAL[9] && B.ridisegni === 1 && B.catClass('OK') === 'cat-ok', B.catClass('KZ2') + ' ridisegni ' + B.ridisegni);
 check('app: nome del live non ancora riconosciuto: colore provvisorio dal nome', PAL.indexOf(B.catClass('OK-N Junior')) >= 0);
 B.canonCat = c => (/OK-?N\s*JUNIOR/i.test(c) ? 'OK-NJ' : c); B.window._rtCatMap = { OKNJUNIOR: 'OK-NJ' };   // il server ha riconosciuto il nome dai numeri (catMap)
 check('app: appena il nome viene riconosciuto (catMap): colore della categoria dell\'entry list, senza ricaricare', B.catClass('OK-N Junior') === B.catClass('OK-NJ') && B.catClass('OK-NJ') !== '', B.catClass('OK-N Junior') + ' / ' + B.catClass('OK-NJ'));
 check('app: categoria che non e\' in gara: un colore lo ha comunque; vuota o solo simboli: nessuna classe', PAL.indexOf(B.catClass('Mai vista')) >= 0 && B.catClass('') === '' && B.catClass(null) === '' && B.catClass('—') === '');
+{ const r0 = B.ridisegni; let err = ''; try { ['testo', 7, null, [], { colori: 'x', nomi: 5 }, { colori: null }].forEach(v => B.ascolti[0].cb({ val: () => v })); } catch (e) { err = e.message; }
+  check('app limite: catalogo dal database in forme rotte (testo, numero, vuoto, elenco): nessun errore, un colore c\'e\' sempre', !err && PAL.indexOf(B.catClass('KZ2')) >= 0, err + ' ridisegni ' + (B.ridisegni - r0)); }
 B.races = { g: { org: 'Rok Cup' } }; B.currentEntryList = el([['Mini', [10]], ['Senior', [200]]]); B.window._rtElSig = 2;
-check('app: cambio gara con un altro organizzatore: ascolta il suo catalogo e riparte dai suoi colori', B.catClass('Mini') === PAL[0] && B.ascolti[B.ascolti.length - 1].p === 'catalogo/ROKCUP/colori', B.catClass('Mini') + ' · ' + B.ascolti[B.ascolti.length - 1].p);
+check('app: cambio gara con un altro organizzatore: ascolta il suo catalogo e riparte dai suoi colori', B.catClass('Mini') === PAL[0] && B.ascolti[B.ascolti.length - 1].p === 'catalogo/ROKCUP', B.catClass('Mini') + ' · ' + B.ascolti[B.ascolti.length - 1].p);
 const C = nuova(); C.currentEntryList = el([['X', [1]], ['Y', [2]]]); C.races = { g: {} };
 check('app: gara senza organizzatore: colori calcolati in ordine di numero, nessun ascolto', C.catClass('X') === PAL[0] && C.catClass('Y') === PAL[1] && C.ascolti.length === 0);
 const D = nuova(); D.ref = () => { throw new Error('database non pronto'); }; D.currentEntryList = el([['X', [1]]]); D.races = { g: { org: 'WSK' } };
