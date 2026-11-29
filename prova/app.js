@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0805';
+var RT_JS_BUILD='2026-11-29-0815';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -990,10 +990,22 @@ function rtAgo(t){if(!t)return'mai';const m=Math.round((Date.now()-t)/60000);if(
 function rtAvatar(n){const c=['#22c55e','#f59e0b','#3b82f6','#ef4444','#a855f7','#14b8a6','#ec4899'];let x=0;String(n).split('').forEach(ch=>x+=ch.charCodeAt(0));
   return['<div class="adm-av" style="background:',c[x%c.length],'">',rtEsc(String(n).charAt(0).toUpperCase()),'</div>'].join('');}
 // pannello admin: richieste, utenti, mail
+/* 29/11/2026 (Andrea, prova online: "leggero lag nel menu utenti"): a ogni apertura e a ogni cambio di scheda il pannello
+   rileggeva quattro nodi dal database prima di disegnarsi. Ora si disegna subito con gli ultimi dati letti e li aggiorna
+   in secondo piano: si ridisegna da solo solo se sono cambiati e il pannello e' ancora aperto. */
+let _rtAdmData=null,_rtAdmSig='';
 function rtAdminPanel(){
   if(!rtIsAdmin())return;
+  if(_rtAdmData)rtAdminDraw(_rtAdmData);
+  const subito=!!_rtAdmData;
   Promise.all(['settings','authRequests','authEmails','authMap'].map(k=>new Promise(res=>onValue(ref(db,k),s=>res(s.val()||{}),{onlyOnce:true}))))
-  .then(([st,rq,em,mp])=>{
+  .then(d=>{let sig='';try{sig=JSON.stringify([Object.keys(d[0]).sort(),d[1],d[2],d[3]]);}catch(e){sig=String(Date.now());}
+    const cambiato=sig!==_rtAdmSig;_rtAdmData=d;_rtAdmSig=sig;
+    if(!subito||(cambiato&&document.querySelector('.adm')))rtAdminDraw(d);});
+}
+function rtAdminDraw(_d){
+  if(!rtIsAdmin())return;
+  (([st,rq,em,mp])=>{
     const users=new Set(Object.keys(st));Object.values(em).forEach(v=>users.add(String(v)));users.delete('utente prova');
     const rqk=Object.keys(rq),emk=Object.keys(em).sort();
     // ultimo accesso e mail per utente
@@ -1022,7 +1034,7 @@ function rtAdminPanel(){
     }
     h.push('<button class="adm-btn ghost" onclick="rtLogout()">ESCI DA QUESTO TELEFONO</button></div>');
     openModal(h.join(''));
-  });
+  })(_d);
 }
 function rtApprove(k){
   if(!rtIsAdmin())return;
