@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0110';
+var RT_JS_BUILD='2026-11-29-0445';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1624,21 +1624,30 @@ function pilotHasGroupData(pilot){
   return!!normalizeGroup((_e&&_e.group)||pilot.group);
 }
 
+/* 29/11/2026 (Fable, notte): UNA SOLA REGOLA "questo pilota corre in questo turno?". Prima erano due copie: il Programma
+   (pilotsForSlot) e la ricerca nel Programma (_progSlotMatch). La copia della ricerca confrontava i nomi di categoria lettera per
+   lettera (categoria scritta in due modi = "Nessun turno oggi" a un pilota che i turni li aveva) e non guardava l'elenco ufficiale
+   dei partecipanti. Il Programma da' lo stesso risultato di prima; in piu' un turno a gruppi col filtro in forma rotta (testo al
+   posto della lista) non fa piu' saltare il disegno. */
+function pilotInSlot(p,slot){
+  if(!p||!slot||p.eliminated)return false;
+  if(canonCat(p.cat)!==canonCat(slot.cat))return false;
+  // 27/11/2026 (revisione): fuori dall'elenco ufficiale = non in gara anche nei turni All/pari-dispari/lista (prima solo serie)
+  if(notInRace(p))return false;
+  if(slot.type==='all')return true;
+  if(slot.type==='parity')return p.parity===slot.filter;
+  if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
+  if(slot.type==='group'){const f=Array.isArray(slot.filter)?slot.filter:(slot.filter==null||typeof slot.filter==='object'?[]:[slot.filter]);return f.length?pilotInGroup(p,f):false;}
+  if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
+  if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
+  return false;
+}
 function pilotsForSlot(slot){
   let _pf=false;try{_pf=progFilterOn();}catch(e){}
   return pilots.filter(p=>{
     if(p.eliminated)return false;
     if(_pf&&!myPilotMatches(p,progSearchMode,progSearchTeam,progSearchCat))return false;
-    if(canonCat(p.cat)!==canonCat(slot.cat))return false;
-    // 27/11/2026 (revisione): fuori dall'elenco ufficiale = non in gara anche nei turni All/pari-dispari/lista (prima solo serie)
-    if(notInRace(p))return false;
-    if(slot.type==='all')return true;
-    if(slot.type==='parity')return p.parity===slot.filter;
-    if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
-    if(slot.type==='group')return pilotInGroup(p,slot.filter);
-    if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
-    if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
-    return false;
+    return pilotInSlot(p,slot);
   });
 }
 // Pilots of a category that are missing the required assignment for a slot type
@@ -6526,7 +6535,7 @@ function filterProgramma(q){
   matches.forEach(m=>{
     const p=m.isMine?pilots.find(x=>x.num===m.num):null;
     const e=currentEntryList[m.num]||{};
-    const subj=p||{num:m.num,cat:m.cat,group:e.group||'',serie:e.serie||'',prefinal:e.prefinal||'',heats:Array.isArray(e.heats)?e.heats:[],parity:autoParity(m.num)};
+    const subj=p||{num:m.num,cat:m.cat,group:e.group||'',serie:e.serie||'',prefinal:e.prefinal||'',heats:Array.isArray(e.heats)?e.heats:[],parity:autoParity(m.num),eliminated:!!m.eliminated};
     const turni=_slots.filter(sl=>sl&&sl.cat&&_progSlotMatch(subj,sl));
     html+='<div class="search-result-item" style="flex-direction:column;align-items:stretch;'+(m.isMine?'border-color:#22c55e;background:rgba(34,197,94,.06)':'')+'">'
       +'<div style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="openPilotDetail('+rtJsArg(m.num)+')">'
@@ -6544,17 +6553,8 @@ function filterProgramma(q){
   resultsEl.innerHTML=html;
 }
 window.filterProgramma=filterProgramma;
-function _progSlotMatch(p,slot){
-  if(p.eliminated)return false;
-  if(p.cat!==slot.cat)return false;
-  if(slot.type==='all')return true;
-  if(slot.type==='parity')return p.parity===slot.filter;
-  if(slot.type==='serie'){if(!pSerie(p))return false;return pSerie(p)===String(slot.filter).trim();}
-  if(slot.type==='group')return pilotInGroup(p,Array.isArray(slot.filter)?slot.filter:[slot.filter]);
-  if(slot.type==='prefinal'){if(!p.prefinal)return false;return String(p.prefinal).trim().toUpperCase()===String(slot.filter).trim().toUpperCase();}
-  if(slot.type==='list'){if(!Array.isArray(slot.filter))return false;return slot.filter.map(String).includes(String(p.num));}
-  return false;
-}
+// 29/11/2026 (Fable, notte): la ricerca usa la stessa regola del Programma (pilotInSlot)
+function _progSlotMatch(p,slot){return pilotInSlot(p,slot);}
 function progToggleTask(num,task){
   toggleTask(num,task);
   const inp=document.getElementById('prog-search');
