@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0840';
+var RT_JS_BUILD='2026-11-29-0855';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4301,11 +4301,19 @@ function awardsStrip(day){
    Solo finche' la lista ufficiale della Finale della categoria non e' uscita; mai per eliminati o gia' in finale.
    Stima (riskPct), calcolata al massimo ogni 30 s. */
 let _rmCache={at:0,map:null};
+/* 29/11/2026 (Andrea: "se uno non arriva in finale gli esce Gara 1/? o 1/1?"): la finale di una categoria e' DECISA quando
+   l'elenco ufficiale ha almeno un finalista (stessa regola delle schede FINALI). Prima si guardava solo fra i MIEI piloti: se
+   nessuno dei miei passava restavano tutti a "1/?", e i piloti dei team non miei ci restavano sempre. Una regola sola per tutti. */
+function finalDecided(cat){
+  const c=canonCat(cat);
+  try{if(Object.values(currentEntryList||{}).some(e=>e&&e.inFinal===true&&canonCat(e.cat)===c))return true;}catch(e){}
+  return pilots.some(p=>p&&p.inFinal===true&&canonCat(p.cat)===c);
+}
 function riskMarkMap(){
   if(_rmCache.map&&Date.now()-_rmCache.at<30000)return _rmCache.map;
   const m={};
   try{
-    const decided=new Set(pilots.filter(p=>p.inFinal).map(p=>canonCat(p.cat)));
+    const _fd={};const decided={has:c=>(c in _fd)?_fd[c]:(_fd[c]=finalDecided(c))};
     riskData().forEach(x=>{if(x.none||!x.cut||decided.has(canonCat(x.cat)))return;m[String(x.num)]=riskPct(x);});
   }catch(e){}
   _rmCache={at:Date.now(),map:m};return m;
@@ -4570,12 +4578,13 @@ function renderSchedule(){
     x.waiting.forEach(p=>{const n=String(p.num);if(_mineSet.has(n))return;_tCat[n]=p.cat;const u=(_unc[n]=_unc[n]||{});const k=[_sess,sl.type].join('|');if(!(k in u))u[k]=i;});
   });});
   const _lastDay=activeDay===currentDays[currentDays.length-1]&&currentFinals.length;
+  const _fdm={};const _fdec=cat=>{const c=canonCat(cat);return (c in _fdm)?_fdm[c]:(_fdm[c]=finalDecided(c));};
   if(_lastDay){Object.keys(_tCat).forEach(n=>{const e=(currentEntryList||{})[n]||{};if(e.eliminated)return;
     if(!currentFinals.find(x=>canonCat(x.cat)===canonCat(_tCat[n])))return;
-    if(e.inFinal)_finIn[n]=1;else{const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
+    if(e.inFinal)_finIn[n]=1;else if(!_fdec(_tCat[n])){const u=(_unc[n]=_unc[n]||{});u['FINALE']=1e6;}});}
   if(_lastDay){pilots.forEach(p=>{if(p.eliminated)return;const f=currentFinals.find(x=>canonCat(x.cat)===canonCat(p.cat));if(!f)return;
-    const decided=pilots.some(q=>canonCat(q.cat)===canonCat(p.cat)&&q.inFinal);
-    if(p.inFinal)_finIn[p.num]=1;else if(!decided){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
+    const decided=_fdec(p.cat);
+    if(p.inFinal||((currentEntryList||{})[p.num]||{}).inFinal===true)_finIn[p.num]=1;else if(!decided){const u=(_unc[p.num]=_unc[p.num]||{});u['FINALE']=1e6;}});}
   const runLabel=(num,i)=>{const l=_runs[num]||[];const u=Object.values(_unc[num]||{});
     const fin=_finIn[num]?1:0;const tot=l.length+fin;const unk=u.length>0;
     const k=i>=1e6?l.length+1:l.indexOf(i)+1;if(i<1e6&&!k)return'';
