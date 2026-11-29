@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-0830';
+var RT_JS_BUILD='2026-11-29-0840';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1207,6 +1207,10 @@ function listenRaces(){
       if(_live&&_live!==activeRaceId&&!window._rtAutoPicked){ window._rtAutoPicked=true; switchRace(_live); }
       else { window._rtAutoPicked=true; updateRaceHeader(); if(activeTab==='gare') renderGare(); if(initialized) bootTab(); }
     }
+    /* 29/11/2026 (Andrea, prova online: "quando apro ci mette tanto a collegarsi al live e da' LIVE ASSENTE", circa 10 s):
+       con la gara gia' scelta il live partiva solo dai timer (3 s dopo l'avvio, poi ogni 20 s): se l'elenco gare arrivava dopo
+       il primo, si aspettava il secondo. Ora parte appena arriva l'elenco gare (il catalogo organizzazioni lo fa gia'). */
+    try{if(activeRaceId&&races[activeRaceId]&&!apexWsKey)apexConnect();}catch(e){}
   },err=>{setSyncStatus('err');dlog('races_index: '+err.message,'err');console.error(err);});
 }
 
@@ -4959,7 +4963,8 @@ function relayStart(key){
   relayKey=key;const base=_fbDb.ref('liveRelay/'+key.replace(/[^a-z0-9]/gi,'_'));let childRef=null,seq=null,lastAt=null,atSeen=0,t0=Date.now();
   const sveglia=()=>{if(!document.hidden)t0=Date.now();};document.addEventListener('visibilitychange',sveglia);
   const pad=n=>String(n).padStart(9,'0');
-  const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}};
+  const alive=()=>{const was=liveAlive();apexLastMsgAt=Date.now();if(!was)try{applyDelayPerms();}catch(e){}
+    if(!window._rtLiveT){window._rtLiveT=Math.round(performance.now());try{dlog('Live collegato '+(window._rtLiveT/1000).toFixed(1)+' s dopo l\'apertura','ok');}catch(e){}}};
   const onInit=snap=>{const v=snap.val();if(!v||v.seq===seq)return;seq=v.seq;if(childRef)childRef.off();
     try{apexParse(String(v.text||''));}catch(e){console.warn('relay init',e);}alive();
     childRef=base.child('d').orderByKey().startAfter(pad(seq));
