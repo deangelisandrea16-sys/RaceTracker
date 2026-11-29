@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1045';
+var RT_JS_BUILD='2026-11-29-1205';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -6073,20 +6073,44 @@ window.setLtNext=setLtNext;
 function ltNextSlot(){
   const day=typeof autoDayName==='function'?autoDayName():activeDay;let arr=currentSchedule[day]||[];arr=Array.isArray(arr)?arr:Object.values(arr);if(!arr.length)return null;
   try{if(apexNext&&apexNext.sess){const m=apexMatchFor(apexNext.cat,apexNext.sess,null);if(m&&m.slot)return{slot:m.slot,day,src:'live'};}}catch(e){}
+  try{if(apexNext&&/FINAL/i.test(String(apexNext.sess||''))&&!/PRE/i.test(String(apexNext.sess||''))){const F0=ltNextFinal();if(F0)return ltFinalAsNext(F0,day);}}catch(e){}
   try{const cur=apexMatchSlot();if(cur&&cur.slot){const i=arr.indexOf(cur.slot);if(i>=0&&arr[i+1])return{slot:arr[i+1],day,src:'programma'};}}catch(e){}
+  try{if(liveAlive()&&/FINAL/i.test(String(apexState.sess||''))&&!/PRE/i.test(String(apexState.sess||''))){const F1=ltNextFinal();return F1?ltFinalAsNext(F1,day):null;}}catch(e){}
   const nm=new Date().getHours()*60+new Date().getMinutes()-(parseInt(scheduleDelay)||0);
-  const nx=arr.find(x=>slotMins(x.time)>=nm);return nx?{slot:nx,day,src:'programma'}:null;}
+  const nx=arr.find(x=>slotMins(x.time)>=nm);if(nx)return{slot:nx,day,src:'programma'};
+  const F=ltNextFinal();return F?ltFinalAsNext(F,day):null;}
+/* 29/11/2026 (Andrea, prova online: "non sta considerando le finali"): finiti i turni del programma la prossima gara e' una
+   FINALE (le finali non sono turni). Si prende quella annunciata dal live; senza annuncio, quella dopo la finale in corso,
+   oppure la prima non ancora corsa per orario (ritardo compreso). */
+function ltFinalAsNext(F,day){const f=F.f;return{slot:{time:f.time,cat:f.cat,label:f.label,type:'final',filter:'ALL'},final:f,day,src:F.src};}
+function ltNextFinal(){
+  try{
+    const fs=(currentFinals||[]).filter(x=>x&&x.cat).slice().sort((a,b)=>slotMins(a.time)-slotMins(b.time));if(!fs.length)return null;
+    const day=typeof autoDayName==='function'?autoDayName():activeDay;
+    if((currentDays||[]).length&&day!==currentDays[currentDays.length-1])return null; // le finali sono nell'ultima giornata
+    const isFin=s=>/FINAL/i.test(String(s||''))&&!/PRE/i.test(String(s||''));
+    if(apexNext&&isFin(apexNext.sess)){const c=apexCat(apexNext.cat);const f=c&&fs.find(x=>canonCat(x.cat)===canonCat(c));if(f)return{f,src:'live'};}
+    if(liveAlive()&&isFin(apexState.sess)){const c=apexCat(apexState.cat);const i=c?fs.findIndex(x=>canonCat(x.cat)===canonCat(c)):-1;if(i>=0)return fs[i+1]?{f:fs[i+1],src:'programma'}:null;}
+    const nm=new Date().getHours()*60+new Date().getMinutes()-(parseInt(scheduleDelay)||0);
+    const f=fs.find(x=>slotMins(x.time)>=nm);return f?{f,src:'programma'}:null;
+  }catch(e){return null;}
+}
 function renderLtNext(){
   const N=ltNextSlot();if(!N)return'<div class="empty-state"><p>Nessun turno successivo nel programma di oggi.</p></div>';
   const sl=N.slot,d=parseInt(scheduleDelay)||0,at=slotMins(sl.time)+d,hh=String(Math.floor(at/60)%24).padStart(2,'0'),mm=String(at%60).padStart(2,'0');
   const esc=x=>String(x||'').replace(/</g,'&lt;');
-  const mine=pilotsForSlot(sl).filter(p=>!p.eliminated).map(p=>({p,ft:null}));const seen=new Set(mine.map(x=>String(x.p.num)));
-  try{teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));}catch(e){}
-  mine.sort((a,b)=>(gridPos(a.p.num,sl)||999)-(gridPos(b.p.num,sl)||999)||(parseInt(a.p.num)||0)-(parseInt(b.p.num)||0));
-  const head='<div style="font-size:11px;font-weight:800;color:var(--text3);margin-bottom:6px">'+esc(sl.time)+' '+esc(sl.label||sl.cat)+' '+esc(slotFilterLabel(sl))
-    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.length+' tuoi'+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+remLine(sl);
+  // finale: i finalisti ufficiali; prima della lista, i non eliminati come possibili finalisti (stessa regola delle schede FINALI)
+  const F=N.final||null,fc=F?canonCat(F.cat):'',fdec=F?finalDecided(F.cat):false;
+  const gpOf=no=>F?((((currentEntryList||{})[no]||{}).grid||{}).FIN||0):gridPos(no,sl);
+  const inF=p=>{const e=(currentEntryList||{})[p.num]||{};return fdec?(p.inFinal===true||e.inFinal===true):(!p.eliminated&&!e.eliminated);};
+  const mine=(F?pilots.filter(p=>canonCat(p.cat)===fc&&inF(p)):pilotsForSlot(sl).filter(p=>!p.eliminated)).map(p=>({p,ft:null}));const seen=new Set(mine.map(x=>String(x.p.num)));
+  try{if(F)teams.forEach(t=>teamEntrants(t).forEach(p=>{if(canonCat(p.cat)!==fc||seen.has(String(p.num))||!inF(p))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));
+    else teamsForSlot(sl).forEach(({t,inSlot})=>inSlot.forEach(p=>{if(seen.has(String(p.num)))return;seen.add(String(p.num));mine.push({p,ft:followedTeamOf(p.num,(currentEntryList[p.num]||{}).team)||t});}));}catch(e){}
+  mine.sort((a,b)=>(gpOf(a.p.num)||999)-(gpOf(b.p.num)||999)||(parseInt(a.p.num)||0)-(parseInt(b.p.num)||0));
+  const head='<div style="font-size:11px;font-weight:800;color:var(--text3);margin-bottom:6px">'+esc(sl.time)+' '+esc(sl.label||sl.cat)+' '+esc(F?(fdec?'':'lista non ancora uscita'):slotFilterLabel(sl))
+    +' <span style="color:var(--text)">· ore '+hh+':'+mm+(d?' (ritardo '+d+'′)':'')+'</span> <span style="color:var(--text4)">· '+mine.length+' tuoi'+(N.src==='live'?' · annunciato dal live':'')+'</span></div>'+(F?'':remLine(sl));
   if(!mine.length)return head+'<div class="empty-state"><p>Nessun tuo pilota nel prossimo turno.</p></div>';
-  return head+mine.map(({p,ft})=>{const no=String(p.num),gp=gridPos(no,sl),isMine=!ft,ent=currentEntryList[no]||{};const nt=String((notes&&notes[no])||'').trim();
+  return head+mine.map(({p,ft})=>{const no=String(p.num),gp=gpOf(no),isMine=!ft,ent=currentEntryList[no]||{};const nt=String((notes&&notes[no])||'').trim();
     // 28/11/2026 (Andrea): anche un pilota mio che e' in un team seguito ha il contorno colore team
     const tg=ft||(isMine?followedTeamOf(no,ent.team):null);
     return'<div class="ltbig '+(isMine?hlOfNum(no):hlClassOf(ft.highlight||[]))+(tg?' tglow':'')+'"'+(tg?' style="--tc:'+teamColor(tg.key)+'"':'')+' data-no="'+esc(no)+'" onclick="openPilotDetail('+rtJsArg(no)+')">'
@@ -6465,7 +6489,8 @@ function apexCat(t){
 }
 /* 15/11/2026 (Andrea): se il live dice che in pista c'e' la finale di una categoria, quella e' la finale "ORA"
    (prima valeva solo l'orario: con il ritardo restava sulla finale precedente mentre l'altra era gia' al giro di ricognizione) */
-function liveFinalCat(){try{if(!apexWs||apexWs.readyState!==1||apexLiveStale())return null;const ss=String(apexState.sess||'').toUpperCase();if(!/FINAL/.test(ss)||/PRE/.test(ss))return null;const c=apexCat(apexState.cat);return c?canonCat(c):null;}catch(e){return null;}}
+/* 29/11/2026: il live puo' arrivare anche dal nostro server o a richieste (collegamento diretto assente): conta che il live sia vivo */
+function liveFinalCat(){try{if(!liveAlive()||apexLiveStale())return null;const ss=String(apexState.sess||'').toUpperCase();if(!/FINAL/.test(ss)||/PRE/.test(ss))return null;const c=apexCat(apexState.cat);return c?canonCat(c):null;}catch(e){return null;}}
 /* 25/11/2026 (WSK R3): alla connessione il live mostra l'ULTIMA sessione corsa, anche di giorni prima (KZ2 FINAL 15:41 di Lonato):
    l'app la prendeva per il turno "ORA". Regola generale (uguale al server): una sessione con partenza non avvenuta negli
    ultimi 30 minuti (ora del circuito) non e' in corso. Una sessione caricata e non ancora partita resta valida. */
