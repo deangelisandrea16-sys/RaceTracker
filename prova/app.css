@@ -1002,3 +1002,5 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
 .header,.tabbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}
 .fab-now,.fab-top{-webkit-backdrop-filter:none;backdrop-filter:none}
 .fab-top{background:rgba(29,29,34,.94)!important}
+/* 29/11/2026 (Andrea): tasto unico PISTA (apre la piantina dei punti di scatto e mostra il conteggio) */
+.task-btn.pista-pill .pp-n{font-weight:700;opacity:.85;margin-left:1px;letter-spacing:0}

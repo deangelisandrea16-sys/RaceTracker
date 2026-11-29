@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1010';
+var RT_JS_BUILD='2026-11-29-1040';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -1703,9 +1703,31 @@ function slotFilterLabel(slot){
     return n.length>1&&n[n.length-1]-n[0]===n.length-1?'N° '+n[0]+'–'+n[n.length-1]:(n.length<=3?'N° '+n.join(', '):n.length+' NUMERI');}
   return'ALL';
 }
+/* 29/11/2026 (Andrea: "uniamo pista e il tasto per segnare i punti pista in un tasto solo"; scelta: il tocco apre la pista,
+   colore automatico dai punti). Dove c'e' la mappa del circuito il tasto PISTA apre la piantina e mostra il conteggio:
+   rosso nessun punto segnato, arancione alcuni, verde tutti. Lo stato PISTA salvato segue i punti (pistaSync) cosi' conteggi
+   e filtri restano giusti; chi non ha punti segnati tiene lo stato che aveva. Senza mappa PISTA resta com'era. */
+function pistaMerged(num){try{return !!(venueMap()&&spotPilotOf(num));}catch(e){return false;}}
+function pistaState(num){const c=spotCount(num),f=c[0],t=c[1];return{f,t,st:f>0?(f===t?'green':'orange'):(((statuses[num]||{}).PISTA)||'red')};}
+function pistaBtn(num,base,readonly){const x=pistaState(num);
+  return'<button class="task-btn pista-pill '+x.st+'" data-pista="'+String(num).replace(/"/g,'')+'" '+((base||readonly)?'style="'+(base||'')+(readonly?'cursor:default;pointer-events:none':'')+'" ':'')
+    +'aria-label="Pista: punti di scatto"'+(readonly?'':' onclick="event.stopPropagation();openSpots('+rtJsArg(num)+')"')+'>PISTA'+(x.t?' <span class="pp-n">'+x.f+'/'+x.t+'</span>':'')+'</button>';}
+function pistaPillsRefresh(num){const sel=num!=null?'.pista-pill[data-pista="'+String(num).replace(/"/g,'')+'"]':'.pista-pill[data-pista]';
+  document.querySelectorAll(sel).forEach(b=>{const x=pistaState(b.getAttribute('data-pista'));
+    b.classList.remove('green','orange','red');b.classList.add(x.st);let sp=b.querySelector('.pp-n');
+    if(x.t){if(!sp){b.appendChild(document.createTextNode(' '));sp=document.createElement('span');sp.className='pp-n';b.appendChild(sp);}sp.textContent=x.f+'/'+x.t;}else if(sp)sp.remove();});}
+function pistaSync(){let ch=false;const ids=spotIds(),t=ids.length,cur=_spNum!=null?String(_spNum):'';
+  const nums=new Set(Object.keys(spotDone||{}));if(cur)nums.add(cur);
+  nums.forEach(n=>{const d=(spotDone||{})[n]||{},f=ids.filter(i=>d[i]).length;
+    if(!f&&n!==cur)return; // nessun punto segnato e non e' il pilota aperto: resta lo stato che aveva
+    if(!spotPilotOf(n))return;
+    const st=f>0?(f===t?'green':'orange'):'red';
+    if(!statuses[n])statuses[n]={};if(statuses[n].PISTA!==st){statuses[n].PISTA=st;ch=true;}});
+  if(ch)pillSave('statuses',statuses);}
 function taskBtn(num,task,small,readonly){
   const s=statuses[num]?.[task]||'red';
   const base=small?'padding:4px 8px;font-size:10px;':'';
+  if(task==='PISTA'&&pistaMerged(num))return pistaBtn(num,base,readonly);
   if(readonly)return'<button class="task-btn '+s+'" style="'+base+'cursor:default;pointer-events:none">'+task+'</button>';
   const sz=base?'style="'+base+'"':'';
   return'<button class="task-btn '+s+'" '+sz+' onclick="toggleTask('+rtJsArg(num)+','+rtJsArg(task)+')">'+task+'</button>';
@@ -3419,6 +3441,7 @@ function teamsForSlot(slot){
 /* 19/11/2026 (Andrea): i piloti di un team seguito hanno pillole proprie e indipendenti (prima toccandone una cambiava tutto il team).
    Stato salvato per numero in statuses/<num> come per i miei piloti; senza dato = rosso. */
 function teamPilotTaskBtn(num,task){
+  if(task==='PISTA'&&pistaMerged(num))return pistaBtn(num,'padding:4px 8px;font-size:10px;');
   const s=(statuses[num]||{})[task]||'red';
   return'<button class="task-btn '+s+'" style="padding:4px 8px;font-size:10px" onclick="toggleTask('+rtJsArg(num)+','+rtJsArg(task)+')">'+task+'</button>';
 }
@@ -3429,7 +3452,7 @@ function teamTaskBtn(key,task,small){
 }
 /* 20/11/2026 (Andrea): punti di scatto dei piloti del team in pista, uno per pilota */
 function teamSpotsRow(list){if(!venueMap()||!list||!list.length)return'';
-  const it=list.map(p=>{const sp=spotPill(p.num);return sp?'<span class="tsp-item"><span class="inner-num">#'+rtEsc(p.num)+'</span>'+sp+'</span>':'';}).filter(Boolean);
+  const it=list.map(p=>{const sp=spotPillRaw(p.num);return sp?'<span class="tsp-item"><span class="inner-num">#'+rtEsc(p.num)+'</span>'+sp+'</span>':'';}).filter(Boolean);
   return it.length?'<div class="tasks tsp-row" style="margin-top:6px;flex-wrap:wrap">'+it.join('')+'</div>':'';}
 function teamsViewHasCards(){try{return teamViewMode()!=='cards';}catch(_){return false;}}
 function teamsSlotHtml(slot){
@@ -5342,8 +5365,8 @@ function openLegend(){
   h.push('<div class="lg-row"><div><span class="group-badge set">GRP B</span></div><div>Gruppo del pilota nelle manche. <b>GRP ?</b> = non ancora noto.</div></div>');
 
   // PUNTI DI SCATTO
-  h.push(sec('PUNTI DI SCATTO IN PISTA','la pillola <i class="ic ic-camera"></i> dopo PISTA, sotto ogni pilota (solo nei circuiti con la mappa del tracciato)'));
-  h.push(shot('<div class="tasks" style="max-width:340px">'+['REPORTAGE','PISTA'].map(t=>'<button class="task-btn green" style="pointer-events:none">'+t+'</button>').join('')+'<button class="task-btn spot-pill orange" style="pointer-events:none"><i class="ic ic-camera"></i><span>2/4</span></button></div>'+N(1)
+  h.push(sec('PUNTI DI SCATTO IN PISTA','il tasto PISTA sotto ogni pilota apre la piantina e mostra quanti punti hai fatto (solo nei circuiti con la mappa del tracciato)'));
+  h.push(shot('<div class="tasks" style="max-width:340px">'+'<button class="task-btn green" style="pointer-events:none">REPORTAGE</button><button class="task-btn pista-pill orange" style="pointer-events:none">PISTA <span class="pp-n">2/4</span></button></div>'+N(1)
     +'<div class="sp-map noimg" style="margin-top:10px">'
     +[[18,30,1],[52,22,0],[80,55,1],[40,75,0]].map((d,i)=>'<span class="sp-dot'+(d[2]?' on':'')+'" style="left:'+d[0]+'%;top:'+d[1]+'%"><span>'+(d[2]?'<i class="ic ic-check"></i>':(i+1))+'</span></span>').join('')+'</div>'+N(2)
     +'<div class="sp-tools"><span class="sp-btn">⟲</span><span class="sp-btn">⟳</span><span class="sp-btn">＋</span><span class="sp-btn">－</span><span class="sp-btn">⤢</span></div>'+N(3)));
@@ -6626,7 +6649,7 @@ function filterProgramma(q){
       +'<div style="margin-top:8px;font-size:12px;font-weight:800;color:var(--text2)">'
       +(turni.length?turni.map(sl=>'<span style="display:inline-block;margin:0 6px 4px 0;padding:3px 8px;border-radius:8px;border:1px solid var(--border2)"><b style="color:#fbbf24">'+sl.time+'</b> '+(sl.session?sl.session+' · ':'')+slotFilterLabel(sl)+'</span>').join(''):'<span style="color:var(--text4)">Nessun turno oggi</span>')
       +'</div>'
-      +(p?'<div class="tasks" style="margin-top:6px">'+TASKS.map(t=>'<button class="task-btn '+((statuses[p.num]&&statuses[p.num][t])||'red')+'" style="padding:4px 8px;font-size:10px" onclick="progToggleTask('+rtJsArg(p.num)+','+rtJsArg(t)+')">'+t+'</button>').join('')+'</div>':'')
+      +(p?'<div class="tasks" style="margin-top:6px">'+TASKS.map(t=>(t==='PISTA'&&pistaMerged(p.num))?pistaBtn(p.num,'padding:4px 8px;font-size:10px;'):'<button class="task-btn '+((statuses[p.num]&&statuses[p.num][t])||'red')+'" style="padding:4px 8px;font-size:10px" onclick="progToggleTask('+rtJsArg(p.num)+','+rtJsArg(t)+')">'+t+'</button>').join('')+'</div>':'')
       +'</div>';
   });
   resultsEl.innerHTML=html;
@@ -7039,7 +7062,10 @@ function spotCount(num){const ids=spotIds(),d=(spotDone&&spotDone[num])||{};retu
 /* 20/11/2026 (Andrea): punti di scatto anche per i piloti dei team seguiti (non aggiunti uno per uno) */
 function spotPilotOf(num){const n=String(num);const p=pilots.find(x=>String(x.num)===n);if(p)return p;
   const e=(currentEntryList||{})[n];if(!e||!followedTeamOf(n,e.team))return null;return{num:n,name:e.name||((e.lastName||'')+' '+(e.firstName||'')).trim(),team:e.team||'',cat:e.cat||''};}
-function spotPill(num){
+/* 29/11/2026: accanto alle pillole la fotocamera non c'e' piu' (e' dentro il tasto PISTA); resta solo nella riga per pilota
+   delle schede team (spotPillRaw), dove non ci sono le pillole del singolo pilota. */
+function spotPill(num){return'';}
+function spotPillRaw(num){
   if(!venueMap())return'';
   if(!spotPilotOf(num))return'';
   const[f,t]=spotCount(num),cls=!t?'none':f===t?'green':f?'orange':'red';
@@ -7048,7 +7074,8 @@ function spotPill(num){
 /* 20/11/2026 (Andrea): il conteggio sulla fotocamera si aggiorna subito in tutte le schermate, senza aspettare il ridisegno */
 function spotPillsRefresh(num){const sel=num!=null?'.spot-pill[data-sp="'+String(num).replace(/"/g,'')+'"]':'.spot-pill[data-sp]';
   document.querySelectorAll(sel).forEach(b=>{const n=b.getAttribute('data-sp');const[f,t]=spotCount(n),cls=!t?'none':f===t?'green':f?'orange':'red';
-    b.classList.remove('none','green','orange','red');b.classList.add(cls);let sp=b.querySelector('span');if(t){if(!sp){sp=document.createElement('span');b.appendChild(sp);}sp.textContent=f+'/'+t;}else if(sp)sp.remove();});}
+    b.classList.remove('none','green','orange','red');b.classList.add(cls);let sp=b.querySelector('span');if(t){if(!sp){sp=document.createElement('span');b.appendChild(sp);}sp.textContent=f+'/'+t;}else if(sp)sp.remove();});
+  try{pistaPillsRefresh(num);}catch(_){}}
 let _spNum=null,_spTrash=false,_spMarkMode=false;
 /* 15/11 (Andrea): la mappa e' legata al LUOGO (sede), non a campionato o organizzazione.
    venues/<chiave> = {name, aliases[], map:{vb,d,w}}: la sede si riconosce dal circuito della gara.
@@ -7293,7 +7320,7 @@ function spotsAddAt(cx,cy){
   trackSpots[id]={x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10,o:Date.now(),k:k};
   if(!spotDone[_spNum])spotDone[_spNum]={};spotDone[_spNum][id]=1;
   try{if(navigator.vibrate)navigator.vibrate(12);}catch(_){}
-  spotsSave();window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
+  spotsSave();try{pistaSync();}catch(_){}window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
 }
 window.spotsAddAt=spotsAddAt;
 function spotsTap(id){
@@ -7308,7 +7335,7 @@ function spotsTap(id){
     if(spotDone[_spNum][id])delete spotDone[_spNum][id];else spotDone[_spNum][id]=1;
     try{if(navigator.vibrate)navigator.vibrate(12);}catch(_){}
   }
-  spotsSave();window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
+  spotsSave();try{pistaSync();}catch(_){}window._rtRenderDirty=true;spotsRefresh();try{spotPillsRefresh(null);}catch(_){}
 }
 window.spotsTap=spotsTap;
 
