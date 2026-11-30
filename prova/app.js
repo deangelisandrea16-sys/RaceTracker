@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-30-1118';
+var RT_JS_BUILD='2026-11-30-1147';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.

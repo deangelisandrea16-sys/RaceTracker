@@ -1,4 +1,4 @@
-/* rt-build:2026-11-30-1118 (deve essere uguale ad APP_BUILD della pagina: tools/test_build.js) */
+/* rt-build:2026-11-30-1147 (deve essere uguale ad APP_BUILD della pagina: tools/test_build.js) */
 /* Race Tracker — copia di prova: stile principale (14/11/2026, punto 9) */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 :root{
@@ -1004,3 +1004,8 @@ body.light .task-btn.red{background:#fde0e3!important;color:#b4232f!important}
 .fab-top{background:rgba(29,29,34,.94)!important}
 /* 29/11/2026 (Andrea): tasto unico PISTA (apre la piantina dei punti di scatto e mostra il conteggio) */
 .task-btn.pista-pill .pp-n{font-weight:700;opacity:.85;margin-left:1px;letter-spacing:0}
+
+/* 30/11/2026 (Andrea): "togliamo i pallini di fianco ai nomi pillola, sono inutili e tolgono spazio al testo che invece deve
+   essere bello e centrato". Via il pallino da tutte le pillole di stato (lo stato lo dice gia' il colore), testo al centro. */
+.task-btn::before{content:none!important;display:none!important}
+.task-btn{justify-content:center;text-align:center}
