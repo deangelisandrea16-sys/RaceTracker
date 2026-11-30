@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-29-1530';
+var RT_JS_BUILD='2026-11-30-0110';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -5085,6 +5085,16 @@ function apexSnapshot(){
     .map(r=>({pos:parseInt(g(r,'rk','3'))||parseInt(r.getAttribute('data-pos'))||999,num:g(r,'no','4'),name:g(r,'dr','5'),best:g(r,'blp','12')}))
     .filter(x=>x.num).sort((a,b)=>a.pos-b.pos);
 }
+/* 30/11/2026 (regia, R3 venerdi' 27/11: MINI U10 con TRE serie di qualifica): l'avviso diceva "combinata S1 + S2" due
+   volte, e alle categorie senza serie "manca l'altra serie". Le serie di una categoria si contano dall'entry list (campo serie dei
+   piloti), niente numeri fissi. Stesso testo che manda il server. */
+function ltSerieTxt(cat,fatte){
+  const s=new Set(),nc=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  try{Object.values((typeof currentEntryList==='undefined'?null:currentEntryList)||{}).forEach(e=>{if(!e||typeof e!=='object'||!e.cat)return;if(e.cat!==cat&&apexCat(e.cat)!==cat&&nc(e.cat)!==nc(cat))return;const v=String(e.serie==null?'':e.serie).trim();if(v)s.add(v);});}catch(_){}
+  fatte=parseInt(fatte)||0;const tot=Math.max(s.size,fatte,1);
+  return fatte>=tot?(tot>1?'Classifica combinata delle '+tot+' serie':'Classifica della qualifica'):'Dopo '+fatte+' serie su '+tot;
+}
+window.ltSerieTxt=ltSerieTxt;
 function qualiStore(){try{return JSON.parse(localStorage.getItem('rt_quali_'+activeRaceId)||'{}');}catch(e){return{};}}
 function apexEvaluate(why){
   clearTimeout(apexEvalT);
@@ -5114,7 +5124,7 @@ function apexEvaluate(why){
       if(!mine.has(num))return;
       const p=mine.get(num);
       rtAlert('quali|'+cat+'|'+num+'|'+(i+1)+'|'+done,(i===0?'<i class="ic ic-trophy"></i> POLE':'<i class="ic ic-medal"></i> P'+(i+1))+' qualifiche '+cat+': #'+num+' '+p.name,
-        (done>=2?'Classifica combinata S1+S2':'Dopo la serie '+ser+', manca l\'altra serie')+' · PROVVISORIO, verifica reclami',i===0?'gold':'');
+        ltSerieTxt(cat,done)+' · PROVVISORIO, verifica reclami',i===0?'gold':'');
     });
     return;
   }
@@ -5448,7 +5458,7 @@ window.guideSearch=guideSearch;
 const NOTIF_GUIDE={
   programma:{closed:true,ex:[['Griglia cambiata · OKN Prefinale A','3 tuoi piloti spostati · apri l\'app'],['Prefinali cambiate · OKN','2 tuoi piloti cambiano gruppo · apri l\'app'],['Programma ufficiale aggiornato','Controlla orari e turni nell\'app']],when:'Cambia la griglia con tuoi piloti spostati, un tuo pilota cambia gruppo di prefinale, o esce un nuovo programma.'},
   top3:{closed:true,ex:[['P1 Prefinal A OKN: #404 ROSSI MARIO','PROVVISORIO da live timing, verifica reclami']],when:'Un tuo pilota chiude nei primi 3 una manche o prefinale: subito a fine gara, poi la conferma ufficiale.'},
-  qualifiche:{closed:true,ex:[['POLE qualifiche OKN: #404 ROSSI MARIO','Classifica combinata S1+S2 · PROVVISORIO, verifica reclami']],when:'Un tuo pilota fa la pole o entra nei primi 3 in qualifica.'},
+  qualifiche:{closed:true,ex:[['POLE qualifiche OKJ: #404 ROSSI MARIO','Classifica combinata delle 2 serie · PROVVISORIO, verifica reclami']],when:'Un tuo pilota fa la pole o entra nei primi 3 in qualifica.'},
   finali:{closed:true,ex:[['FINALE P2 OKN Final: #404 ROSSI MARIO','PROVVISORIO da live timing, verifica reclami']],when:'Un tuo pilota chiude la finale nei primi 5: subito a fine gara, poi la conferma ufficiale.'},
   eliminati:{closed:true,ex:[['Rischio finale OK-NJ','2 a rischio, 1 fuori zona finale · apri l\'app']],when:'Tuoi piloti a rischio di non entrare in finale, o risultati eliminati.'},
   prefinali:{closed:true,ex:[['Prefinali uscite · OKN','3 tuoi passano · nessun tuo eliminato · apri l\'app'],['Finale OKN adesso disponibile','2 tuoi in finale · #250 eliminato · apri l\'app']],when:'Escono le liste di prefinale e finale: un solo avviso con quanti passano e se ci sono tuoi eliminati.'},
