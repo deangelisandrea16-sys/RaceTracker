@@ -1,6 +1,6 @@
 /* Race Tracker — copia di prova: script principale (14/11/2026, punto 9: tolto dalla pagina unica).
    RT_JS_BUILD deve essere uguale ad APP_BUILD della pagina: se diverso, la pagina ricarica il file. */
-var RT_JS_BUILD='2026-11-30-0110';
+var RT_JS_BUILD='2026-11-30-1118';
 // ── Firebase Compat Shim: drop-in replacements for modular API ──
 // Ambiente (28/11/2026): la pagina puo' indicare un altro progetto Firebase con window.RT_ENV (copia di prova con database
 // e server propri). Senza RT_ENV = produzione. Un solo punto: niente indirizzi del database sparsi nel file.
@@ -4201,7 +4201,10 @@ let apexLastMsgAt=0;
 function liveAlive(){return !!apexWsKey&&apexLastMsgAt>0&&Date.now()-apexLastMsgAt<600000;}
 function delayManualOn(){return isDelayAdmin()&&!liveAlive();}
 setInterval(()=>{try{const was=window._rtManPrev;const now=delayManualOn();if(was!==now){window._rtManPrev=now;applyDelayPerms();if(activeTab==='programma')renderSchedule();}}catch(e){}},60000);
-/* 19/11/2026 (Andrea): tasto PARTITO ADESSO, solo quando gli automatismi sono saltati (live muto), per tutti gli account.
+/* 30/11/2026 (Andrea): "Chi parte adesso non deve essere visto dagli utenti normali, solo dal super admin (io)".
+   La barra e i suoi comandi valgono solo per chi puo' cambiare il ritardo a mano (delayManualOn: admin del ritardo + live muto):
+   prima un utente normale, toccandola, scriveva partenza e ritardo per tutti.
+   19/11/2026 (Andrea): tasto PARTITO ADESSO, solo quando gli automatismi sono saltati (live muto).
    Su 5 turni attorno a quello in corso (2 prima, ORA, 2 dopo), senza conferma (fa perdere tempo). Dopo il tocco il turno mostra in verde
    "PARTITO 11.59 · +23 min" (si capisce che ha preso il comando); toccandolo di nuovo si annulla (torna il ritardo di prima). */
 let _partito=null;   // {time, prev, v, at, lab} dell'ultimo tocco su questo telefono
@@ -4215,7 +4218,7 @@ function partitoLabel(sl){
   return {cat:String(sl.label||sl.cat||''),sub:x,mine:mine.slice(0,3).join(' ')+(mine.length>3?' +'+(mine.length-3):'')};
 }
 function partitoBar(slotsArr,curIdx,ds){
-  if(ds!=='today'||liveAlive())return'';
+  if(ds!=='today'||!delayManualOn())return'';
   const nowM=new Date().getHours()*60+new Date().getMinutes();
   const ids=new Set();
   if(curIdx>=0)for(let i=Math.max(0,curIdx-2);i<=Math.min(slotsArr.length-1,curIdx+2);i++)ids.add(i);
@@ -4236,7 +4239,7 @@ function partitoBar(slotsArr,curIdx,ds){
   return h.join('');
 }
 function partitoAdesso(t){
-  if(liveAlive())return;
+  if(!delayManualOn())return;
   const d=new Date();const v=d.getHours()*60+d.getMinutes()-slotMins(t);
   let lab='';try{const arr=currentSchedule[activeDay];const sl=(Array.isArray(arr)?arr:Object.values(arr||{})).find(x=>String(x.time)===String(t));if(sl){const l=partitoLabel(sl);lab=l.cat+' '+l.sub;}}catch(e){}
   _partito={time:String(t),prev:scheduleDelay||0,v,at:Date.now(),lab};
@@ -4246,7 +4249,7 @@ function partitoAdesso(t){
   setDelay(v,true);
 }
 function partitoAnnulla(){
-  if(!_partito)return;const prev=_partito.prev;_partito=null;
+  if(!_partito||!isDelayAdmin())return;const prev=_partito.prev;_partito=null;
   try{if(navigator.vibrate)navigator.vibrate([15,40,15]);}catch(e){}
   setDelay(prev,true);
 }
